@@ -6,6 +6,23 @@ A mouse and a keyboard work as well, if the touch screen ever misbehaves. The li
 
 ![Home screen](docs/screenshots/home-menu-closed.png)
 
+## Try it on a laptop first
+
+You can look at the dashboard on a Windows laptop before it goes on the Pi. The pictures are samples. Nothing is sent to the farm.
+
+1. Install Python from [python.org](https://www.python.org/downloads/). On the first screen of the installer, tick **Add python.exe to PATH**. That install includes the `py` command.
+2. On the project page, choose **Code**, then **Download ZIP**, and unzip it.
+3. Open Command Prompt in the unzipped folder. It is the folder that contains `install.sh` and a folder named `dashboard`.
+4. Run:
+
+```bat
+py -m dashboard
+```
+
+5. Open [http://127.0.0.1:8090/?demo=1](http://127.0.0.1:8090/?demo=1)
+
+Click the white bar on the left. The menu should open. Resting the mouse on the bar opens it too. If `py` is not found, use `python -m dashboard` instead.
+
 ## Put it on the Pi
 
 On a new Raspberry Pi 5, with Raspberry Pi OS (64-bit, desktop) and the Pi on the internet, open **Terminal** and paste this one line:

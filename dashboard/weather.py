@@ -7,8 +7,20 @@ import re
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+
+
+def local_zone(name: str):
+    """A clock zone that still works on a Windows laptop with no tz database."""
+    for candidate in (name or "", "Europe/London", "UTC"):
+        if not candidate:
+            continue
+        try:
+            return ZoneInfo(candidate)
+        except Exception:
+            continue
+    return timezone.utc
 
 COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
 
@@ -322,10 +334,7 @@ def weather_code(code: int | None) -> tuple[str, str]:
 
 
 def parse_open_meteo(payload: dict, tz_name: str) -> dict:
-    try:
-        zone = ZoneInfo(tz_name)
-    except Exception:
-        zone = ZoneInfo("Europe/London")
+    zone = local_zone(tz_name)
     current = payload.get("current") or {}
     hourly = payload.get("hourly") or {}
     daily = payload.get("daily") or {}
@@ -513,10 +522,7 @@ def fetch_cloud(application_key: str, api_key: str, mac: str) -> dict:
 
 
 def fetch_cloud_history(application_key: str, api_key: str, mac: str, tz_name: str) -> list[dict]:
-    try:
-        zone = ZoneInfo(tz_name)
-    except Exception:
-        zone = ZoneInfo("Europe/London")
+    zone = local_zone(tz_name)
     now = datetime.now(zone)
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     query = urllib.parse.urlencode(

@@ -2,10 +2,10 @@
 #dw-root { position: fixed; inset: 0; z-index: 2147483646; pointer-events: none; }
 #dw-root button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; pointer-events: auto; }
 html.dw-nocursor, html.dw-nocursor * { cursor: none !important; }
-#dw-root .handle { pointer-events: auto; position: fixed; left: 0; top: 50%; transform: translateY(-50%); width: 56px; height: 220px; display: flex; align-items: center; justify-content: center; }
+#dw-root .handle { pointer-events: auto; position: fixed; left: 0; top: 50%; transform: translateY(-50%); width: 56px; height: 220px; z-index: 3; display: flex; align-items: center; justify-content: center; }
 #dw-root .handle i { display: block; width: 12px; height: 150px; border-radius: 8px; background: rgba(255,255,255,.7); box-shadow: 0 0 12px rgba(0,0,0,.45); }
-#dw-root .scrim { pointer-events: auto; position: fixed; inset: 0; background: rgba(3,5,12,.55); border: 0; }
-#dw-root .panel { pointer-events: auto; position: fixed; left: 0; top: 0; bottom: 0; width: 470px; padding: 44px 34px 40px 40px; display: flex; flex-direction: column; color: #eef2f8;
+#dw-root .scrim { pointer-events: auto; position: fixed; inset: 0; z-index: 1; background: rgba(3,5,12,.55); border: 0; }
+#dw-root .panel { pointer-events: auto; position: fixed; left: 0; top: 0; bottom: 0; width: 470px; z-index: 2; padding: 44px 34px 40px 40px; display: flex; flex-direction: column; color: #eef2f8;
   background: rgba(18,23,38,.92); border-right: 1.5px solid rgba(255,255,255,.12); border-radius: 0 44px 44px 0; box-shadow: 24px 0 70px rgba(0,0,0,.55); transform: translateX(-105%); transition: transform .22s ease; }
 #dw-root .panel.open { transform: none; }
 #dw-root .brand { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; }

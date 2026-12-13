@@ -100,9 +100,9 @@ img{display:block;max-width:100%}
 .ev .s{font-size:18px;color:#aeb8cc;margin-top:2px}
 .empty{color:#97a2b8;font-size:20px;padding:8px 0}
 
-.handle{position:absolute;left:0;top:50%;transform:translateY(-50%);width:56px;height:220px;z-index:80;display:flex;align-items:center;justify-content:center}
-.handle i{display:block;width:12px;height:150px;border-radius:8px;background:rgba(255,255,255,.55);box-shadow:0 0 12px rgba(0,0,0,.35)}
-#scrim{position:absolute;inset:0;z-index:85;background:rgba(3,5,12,.55);border:0}
+#handle,.handle{position:absolute;left:0;top:50%;transform:translateY(-50%);width:56px;height:220px;z-index:95;display:flex;align-items:center;justify-content:center}
+#handle i,.handle i{display:block;width:12px;height:150px;border-radius:8px;background:rgba(255,255,255,.55);box-shadow:0 0 12px rgba(0,0,0,.35)}
+#scrim{position:absolute;inset:0;z-index:80;background:rgba(3,5,12,.55);border:0}
 #panel{position:absolute;left:0;top:0;bottom:0;width:470px;z-index:90;padding:44px 34px 40px 40px;display:flex;flex-direction:column;
   background:rgba(18,23,38,.82);backdrop-filter:blur(30px);border-right:1.5px solid rgba(255,255,255,.12);border-radius:0 44px 44px 0;
   box-shadow:24px 0 70px rgba(0,0,0,.55);transform:translateX(-105%);transition:transform .22s ease}

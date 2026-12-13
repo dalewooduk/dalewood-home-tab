@@ -100,7 +100,12 @@ async function checkMouse(send, session) {
       const nested = document.querySelectorAll("button button, a button").length;
       const controls = [...document.querySelectorAll("[data-ptz],[data-go],[data-act]")];
       const bad = controls.filter((el) => !["BUTTON","INPUT","A","LABEL"].includes(el.tagName)).map((el) => el.tagName + "." + el.className);
-      document.querySelector("#handle").click();
+      const handle = document.querySelector("#handle");
+      const box = handle.getBoundingClientRect();
+      if (box.width < 20 || box.height < 80) throw new Error("handle has no size");
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      if (!hit || !hit.closest("#handle")) throw new Error("handle is not what a click would land on");
+      hit.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));
       const opened = document.querySelector("#panel").classList.contains("open");
       document.querySelector("#panel [data-go=weather]").click();
       const went = location.hash;

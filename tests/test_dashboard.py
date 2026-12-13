@@ -103,6 +103,22 @@ class PhotoAndBirdTests(unittest.TestCase):
         self.assertEqual(birds.parse_any({"nope": 1})[0], [])
 
 
+class SelectorTests(unittest.TestCase):
+    def test_menu_tab_is_styled_by_its_id(self):
+        root = Path(__file__).resolve().parents[1]
+        html = (root / "dashboard" / "static" / "index.html").read_text(encoding="utf-8")
+        css = (root / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
+        self.assertIn('id="handle"', html)
+        self.assertIn("#handle", css)
+        self.assertIn("#handle i", css)
+
+    def test_unknown_timezone_does_not_crash(self):
+        zone = weather.local_zone("Not/AZone")
+        self.assertIsNotNone(zone)
+        parsed = weather.parse_open_meteo({"current": {}, "hourly": {}, "daily": {}}, "Not/AZone")
+        self.assertEqual(parsed["hourly"], [])
+
+
 class ConfigTests(unittest.TestCase):
     def test_file_is_private_and_blank_password_is_kept(self):
         with tempfile.TemporaryDirectory() as tmp:
