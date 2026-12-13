@@ -1,0 +1,25 @@
+#dw-root, #dw-root * { box-sizing: border-box; font-family: Inter, "Noto Sans", sans-serif; }
+#dw-root { position: fixed; inset: 0; z-index: 2147483646; pointer-events: none; }
+#dw-root button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; pointer-events: auto; }
+html.dw-nocursor, html.dw-nocursor * { cursor: none !important; }
+#dw-root .handle { pointer-events: auto; position: fixed; left: 0; top: 50%; transform: translateY(-50%); width: 56px; height: 220px; display: flex; align-items: center; justify-content: center; }
+#dw-root .handle i { display: block; width: 12px; height: 150px; border-radius: 8px; background: rgba(255,255,255,.7); box-shadow: 0 0 12px rgba(0,0,0,.45); }
+#dw-root .scrim { pointer-events: auto; position: fixed; inset: 0; background: rgba(3,5,12,.55); border: 0; }
+#dw-root .panel { pointer-events: auto; position: fixed; left: 0; top: 0; bottom: 0; width: 470px; padding: 44px 34px 40px 40px; display: flex; flex-direction: column; color: #eef2f8;
+  background: rgba(18,23,38,.92); border-right: 1.5px solid rgba(255,255,255,.12); border-radius: 0 44px 44px 0; box-shadow: 24px 0 70px rgba(0,0,0,.55); transform: translateX(-105%); transition: transform .22s ease; }
+#dw-root .panel.open { transform: none; }
+#dw-root .brand { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; }
+#dw-root .badge { width: 72px; height: 72px; border-radius: 24px; background: linear-gradient(140deg,#3b82f6,#8b5cf6); display: flex; align-items: center; justify-content: center; font-size: 28px; }
+#dw-root .t1 { font-size: 28px; font-weight: 700; }
+#dw-root .t2 { font-size: 18px; opacity: .7; }
+#dw-root .item { display: flex; align-items: center; height: 84px; padding: 0 22px; border-radius: 22px; font-size: 28px; font-weight: 550; text-align: left; width: 100%; margin-bottom: 6px; }
+#dw-root .item:hover, #dw-root .item:focus-visible { background: rgba(96,150,255,.2); outline: 3px solid #8fc1ff; }
+#dw-root .sep { height: 2px; margin: 10px 12px; background: rgba(255,255,255,.12); }
+#dw-root .foot { margin-top: auto; font-size: 18px; opacity: .75; }
+.dw-keyboard { position: fixed; left: 16px; right: 16px; bottom: 12px; z-index: 2147483647; background: rgba(12,16,28,.96); border: 1.5px solid rgba(255,255,255,.16); border-radius: 20px; padding: 8px 10px 12px; color: #fff; pointer-events: auto; }
+.dw-kb-bar { display: flex; justify-content: space-between; align-items: center; color: #c5cedf; font-size: 18px; }
+.dw-kb-bar button { color: #fff; font-weight: 700; font-size: 20px; background: none; border: 0; }
+.dw-kb-row { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+.dw-key { min-width: 58px; height: 58px; border-radius: 12px; background: rgba(255,255,255,.12); color: #fff; font-size: 24px; font-weight: 650; border: 0; }
+.dw-key.wide { flex: 1; max-width: 380px; }
+.dw-key.mid { min-width: 100px; }

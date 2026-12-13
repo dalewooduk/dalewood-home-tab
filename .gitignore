@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log
+.DS_Store
+
+# Secrets and machine-local state. Never commit these.
+config.json
+cameras.json
+*.local.json
+data/config.json
+data/demo.json
+data/bin/
+data/snapshots/
+data/recordings/
+data/go2rtc.yaml
+data/go2rtc.log
+camera/dist/
+camera/data/
+
+# Installer scratch
+/tmp/dalewood-install.*

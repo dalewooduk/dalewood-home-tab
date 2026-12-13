@@ -1,0 +1,16 @@
+data/config.json
+data/demo.json
+data/*.tmp
+data/bin/
+data/snapshots/
+data/recordings/
+data/go2rtc.yaml
+data/go2rtc.log
+data/tv-devices.json
+*.log
+.DS_Store
+android-tv/.gradle/
+android-tv/build/
+android-tv/app/build/
+android-tv/local.properties
+android-tv/.idea/

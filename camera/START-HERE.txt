@@ -1,0 +1,17 @@
+Dalewood Farm Cameras
+
+1. Unzip this folder if it is not unzipped already.
+2. Double-click start.bat
+3. Leave the black window open.
+4. On this PC, open http://127.0.0.1:8787
+5. On your phone, join the same Wi-Fi and open the "On your phone" address shown in the window and on the Settings page. Prefer the one that starts with 192.168.
+
+If the phone cannot connect, Windows may be treating the Wi-Fi as a Public network.
+Set it to Private: Settings, Network and internet, Wi-Fi, your network, Private.
+If a firewall window appears, allow Dalewood Farm Cameras on both Private and Public.
+
+The yard cameras use web port 80 and RTSP port 554. Port 8000 is for iVMS-4200, not this app.
+
+To try it before the real cameras are added, double-click start-demo.bat instead.
+
+Full instructions are in README.md.

@@ -1,1 +1,184 @@
-# dalewood-home-tab
+# Dalewood Home Tab
+
+The home screen for Dalewood Farm. It runs on the Raspberry Pi in the house and shows the weather, the cameras, Spotify, Eufy and the birds, on the touch display.
+
+A mouse and a keyboard work as well, if the touch screen ever misbehaves. The little white bar on the left is the menu. Click it, or rest the mouse pointer on it. The pointer hides after a few seconds of sitting still, and comes back as soon as you move the mouse.
+
+![Home screen](docs/screenshots/home-menu-closed.png)
+
+## Put it on the Pi
+
+On a new Raspberry Pi 5, with Raspberry Pi OS (64-bit, desktop) and the Pi on the internet, open **Terminal** and paste this one line:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dalewooduk/dalewood-home-tab/main/install.sh | bash
+```
+
+Type your login password if the Pi asks. The installer tells you what it is doing, in plain English. It is safe to run the same line again later. It will not wipe the settings you have typed on the screen.
+
+When it finishes, restart the Pi:
+
+```bash
+sudo reboot
+```
+
+The dashboard opens by itself after that, including after a power cut.
+
+This is written for Raspberry Pi OS Bookworm. A newer Raspberry Pi OS called Trixie works too. It is only for a Raspberry Pi 5, 64-bit.
+
+## First time on the screen
+
+The first screen is a short setup. You can skip any step and fill it in later under **Settings**. Everything you type stays on this Pi. It is not uploaded with the dashboard.
+
+The on-screen keyboard appears when you tap a box. A USB keyboard types in the normal way as well. There is also a **Keyboard** button in the menu.
+
+## Weather (Ecowitt)
+
+You can use the Ecowitt website, or the little gateway box on your own Wi-Fi. You do not need both. If you fill in the cloud keys, those are used. If you only type the gateway’s IP address, the Pi reads the station directly.
+
+Cloud keys, on any computer:
+
+1. Go to [ecowitt.net](https://ecowitt.net) and sign in.
+2. Open your account / API page.
+3. Copy the **Application Key**, the **API Key**, and the station **MAC address** (it looks like `A1:B2:C3:D4:E5:F6`).
+4. On the Pi, open **Settings** and paste the three values. Tap **Save**.
+
+The numbers on the screen (temperature, rain, wind, humidity) come from your station. The “next hours” and the 5-day row are a forecast for Cropton, so you can see what is coming. The line under the big temperature is today’s temperature from the station.
+
+If the gateway is on the same Wi-Fi, type its IP address (for example `192.168.1.50`) in **Gateway IP** and leave the keys blank. The Pi asks the gateway no more than once a minute.
+
+## Spotify
+
+Two different things are going on, and only one of them needs a code from you.
+
+**The speaker.** After install, this Pi shows up in the Spotify app on your phone as a speaker called **Dalewood Farm**. Open Spotify, tap the speaker icon, and choose Dalewood Farm. That needs Spotify Premium, which you already have. You do not type your Spotify password into Dalewood Home Tab for this part.
+
+**The buttons on the screen.** Play, pause, skip and volume need a free Spotify app that you create once:
+
+1. On a computer, open [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and log in with Spotify.
+2. Create an app. The name can be `Dalewood`.
+3. In the app’s settings, add this redirect address exactly, then save:
+
+   `http://127.0.0.1:8090/api/spotify/callback`
+
+4. Copy the **Client ID**.
+5. On the Pi, open **Settings**, paste the Client ID, tap **Save**, then **Sign in to Spotify**.
+6. Log in with your Spotify account in the window that opens. You only do this once.
+
+If the sound should come out of a Bluetooth speaker, open **Settings**, then **Bluetooth speaker**. Put the speaker in pairing mode, tap **Look for speakers**, then **Use**. A USB speaker needs no pairing: plug it in and choose it as the Pi’s sound output if the Pi does not do that itself.
+
+## Photos for the slideshow
+
+When nobody has touched the screen for a few minutes (you choose how many, in Settings), the Pi shows your photos with the clock and the weather. Touch the screen, click, or move the mouse, and you are back at home.
+
+Easiest way, with Google Drive:
+
+1. Put the photos in a folder on Google Drive.
+2. Share that folder as **Anyone with the link** can view.
+3. Copy the link.
+4. On the Pi, open **Settings** and paste it into **Google Drive folder link**. Tap **Save**.
+
+You do not need a Google API key for that. If the folder later shows no pictures, you can add a key from Google Cloud (APIs & Services → Credentials → Create API key, and turn on the Google Drive API). Paste that key in the box underneath. Most people will not need it.
+
+Even easier, with no Google account: copy pictures onto the Pi in the folder `Pictures/Dalewood` inside your home folder (a USB stick is fine). They are included in the slideshow as well.
+
+## Cameras
+
+The yard, lower barn and cattle shed are already filled in:
+
+| Name | Address | Model |
+| --- | --- | --- |
+| Yard | 192.168.1.80 | DS-2DE4A225IW-DE |
+| Lower Barn | 192.168.1.81 | DS-2DE2A404IW-DE3 |
+| Cattle Shed | 192.168.1.82 | DS-2DE4A425IW-DE |
+
+In **Settings**, type the password for each camera (the same one you use on the camera’s own web page). The username is usually `admin`. Leave the ports as they are: web port **80**, picture port **554**. Port 8000 is for the old Hikvision program and is not used here.
+
+On the camera’s own web page, turn on **Hikvision-CGI / ISAPI** and **RTSP**, and set the picture to **H.264** if a camera stays black.
+
+Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
+
+The camera page is the same program that already ran the Hikvision domes. It starts with the dashboard. The small video helper it needs is downloaded the first time, from the internet, into this Pi. It is not stored in the public project.
+
+## Eufy
+
+**Eufy cameras** opens Eufy’s own website, [mysecurity.eufylife.com](https://mysecurity.eufylife.com). Sign in once on the Pi. It remembers you.
+
+Eufy’s website refuses to be shown inside another page, so the Pi opens it full screen instead. The Dalewood menu stays on the left edge (a small add-on in the browser). Click the white bar, or rest the mouse there, the same as on the home screen. The pointer still hides, and comes back when the mouse moves. If you leave that page alone, the slideshow comes back.
+
+If the menu is ever missing, restart the Pi and you will land on the home screen again.
+
+The home screen cannot read Eufy’s motion list (Eufy does not offer a simple feed for that). The three pictures on the home screen are shortcuts into Eufy. You can rename them in Settings.
+
+## BirdNET
+
+**BirdNET** opens your Birdy page, at `http://birdnetpi1.local:3001/` unless you change the address in Settings. The menu stays on top of it, the same way as Eufy.
+
+The “latest bird” card on the home screen asks Birdy, and if needed BirdNET-Pi or BirdNET-Go, for a short list of recent birds. If that computer is off, or it does not publish a list, the card says so and the full BirdNET page still opens from the menu.
+
+## Screen, Wi-Fi and updates
+
+**Settings** has the brightness, how long to wait before the slideshow, and an optional time to turn the screen off overnight (for example 22:00 until 06:30). Touching the screen in the night turns it back on until morning.
+
+The Wi-Fi name and IP address are shown there. You can join a different network from the same page.
+
+**Update** downloads the latest dashboard and restarts it. Your settings are kept.
+
+## Take it off the Pi
+
+```bash
+bash /opt/dalewood-home-tab/uninstall.sh
+```
+
+That stops the dashboard and removes the program. Your settings, camera passwords and the Eufy login are kept.
+
+- Add `--remove-settings` to delete the settings file as well.
+- Add `--forget-logins` to forget the Eufy login.
+- Add `--remove-speaker` to remove the Spotify speaker program too.
+
+## If something is wrong
+
+| What you see | What to try |
+| --- | --- |
+| The screen is black after a reboot | Wait a minute. Then press a key or move the mouse. If it stays black, power the Pi off and on. |
+| The menu will not open | Click the white bar at the left edge, or move the mouse onto it. It is not a swipe. |
+| The pointer has vanished | Move the mouse. It is meant to hide when it sits still. |
+| Weather says it is not set up | Settings → the three Ecowitt keys, or the gateway IP. Tap Save. |
+| A camera is black | Check the password, that the camera is on, and that its picture format is H.264. |
+| Spotify buttons say sign in | Settings → Client ID, Save, then Sign in to Spotify. |
+| No sound | Settings → Bluetooth speaker, or plug in a USB speaker. In the Spotify app, pick **Dalewood Farm**. |
+| Eufy asks you to log in again | Log in once on this screen. It is remembered after that. |
+| You want a closer look at messages | In Terminal: `journalctl -u dalewood-home-tab -n 40 --no-pager` |
+
+## What the pictures in this project are
+
+The photos shipped with the dashboard are only for the preview and the slideshow before you add your own. They are used under Creative Commons licences:
+
+- Moor path: Martin Dawes, CC BY-SA 2.0
+- Yorkshire dale: Kreuzschnabel, CC BY-SA 3.0
+- Sheep pasture: John S Turner, CC BY-SA 2.0
+- Stone barn: Lloyd Tudor, CC BY-SA 4.0
+- Robin: Francis C. Franklin, CC BY-SA 3.0
+- Blue tit: Luc Viatour, CC BY-SA 3.0
+- Blackbird: Andreas Trepte, CC BY-SA 2.5
+- Wren: Alexis Lours, CC BY 4.0
+- Driveway: Michael Dibb, CC BY-SA 2.0
+- Field gate: wfmillar, CC BY-SA 2.0
+- Barn side: JThomas, CC BY-SA 2.0
+- Cattle: Trish Steel, CC BY-SA 2.0
+
+The typeface is Inter, under the SIL Open Font Licence.
+
+## Other screens
+
+![Menu open](docs/screenshots/home-menu-open.png)
+![Slideshow](docs/screenshots/screensaver.png)
+![Weather](docs/screenshots/weather.png)
+![Cameras](docs/screenshots/cameras.png)
+![All cameras](docs/screenshots/cameras-all.png)
+![Spotify](docs/screenshots/spotify.png)
+![Eufy, with the menu over the page](docs/screenshots/eufy-menu.png)
+![BirdNET](docs/screenshots/birds.png)
+![Settings](docs/screenshots/settings.png)
+![First-time setup](docs/screenshots/setup.png)
+![Bluetooth speaker](docs/screenshots/bluetooth.png)

@@ -1,0 +1,834 @@
+"""The local website the touch screen (and a mouse) talks to.
+
+It only listens on this Pi. Keys and passwords stay in the settings file.
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import re
+import select
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import __version__, birds, demo, hostops, photos, spotify_api, weather
+from .configstore import Store, config_path_from_env
+
+ROOT = Path(__file__).resolve().parent.parent
+STATIC = Path(__file__).resolve().parent / "static"
+CAMERA_ORIGIN = os.environ.get("DALEWOOD_CAMERAS", "http://127.0.0.1:8787")
+
+_store: Store
+_weather = weather.WeatherCache()
+_spotify_pending: dict[str, dict] = {}
+_pending_lock = threading.Lock()
+_history_path: Path
+_photo_cache: Path
+_frame_cache: dict[str, tuple[float, dict]] = {}
+_screen = {"forced_off": False, "woken": False, "saved": 80}
+
+
+def main() -> None:
+    global _store, _history_path, _photo_cache
+    path = config_path_from_env()
+    _store = Store(path)
+    _history_path = path.parent / "weather-history.json"
+    _photo_cache = path.parent / "photos"
+    port = int(os.environ.get("DALEWOOD_PORT", "8090"))
+    threading.Thread(target=_camera_sync_loop, name="camera-sync", daemon=True).start()
+    threading.Thread(target=_schedule_loop, name="screen-schedule", daemon=True).start()
+    threading.Thread(target=_sample_loop, name="weather-sample", daemon=True).start()
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"Dalewood Home Tab is ready at http://127.0.0.1:{port}")
+    print(f"Settings file: {path}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print()
+        server.shutdown()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args) -> None:
+        # Keep the journal readable. Never log query strings; they can hold codes.
+        path = self.path.split("?", 1)[0]
+        print(f"{self.command} {path}")
+
+    def do_GET(self):  # noqa: N802
+        self._route()
+
+    def do_POST(self):  # noqa: N802
+        self._route()
+
+    def do_PUT(self):  # noqa: N802
+        self._route()
+
+    def do_DELETE(self):  # noqa: N802
+        self._route()
+
+    def _route(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        try:
+            if path.startswith("/cam/"):
+                self._proxy_camera()
+                return
+            if path in ("/", "/index.html"):
+                self._file(STATIC / "index.html")
+                return
+            if path == "/keyboard.js":
+                self._file(ROOT / "extension" / "keyboard.js")
+                return
+            if path.startswith("/media/local/"):
+                self._local_photo(urllib.parse.unquote(path[len("/media/local/") :]))
+                return
+            if path.startswith(("/assets/", "/fonts/", "/demo/")) or path in ("/app.css", "/app.js", "/favicon.svg"):
+                self._static(path)
+                return
+            routes = {
+                "/api/health": self._health,
+                "/api/nav": self._nav,
+                "/api/config": self._config,
+                "/api/weather": self._weather_route,
+                "/api/birds": self._birds_route,
+                "/api/spotify/now": self._spotify_now,
+                "/api/spotify/login": self._spotify_login,
+                "/api/spotify/callback": self._spotify_callback,
+                "/api/spotify/command": self._spotify_command,
+                "/api/spotify/logout": self._spotify_logout,
+                "/api/photos": self._photos_route,
+                "/api/frame-check": self._frame_check,
+                "/api/system": self._system,
+                "/api/system/brightness": self._brightness,
+                "/api/system/wifi": self._wifi,
+                "/api/system/wake": self._wake,
+                "/api/system/update": self._update,
+                "/api/bluetooth": self._bluetooth,
+                "/api/bluetooth/scan": self._bluetooth_scan,
+                "/api/bluetooth/use": self._bluetooth_use,
+            }
+            handler = routes.get(path)
+            if handler:
+                handler(query)
+                return
+            self._send(404, {"error": "That page is not on the dashboard."})
+        except BrokenPipeError:
+            return
+        except Exception as exc:  # noqa: BLE001 — last resort so the screen shows a sentence
+            self._send(500, {"error": _plain(exc)})
+
+    # ----- helpers -----
+
+    def _demo(self, query: dict) -> bool:
+        return (query.get("demo") or ["0"])[0] == "1"
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        if length > 1_000_000:
+            raise ValueError("That was too much to save.")
+        raw = self.rfile.read(length)
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Settings must be a JSON object.")
+        return data
+
+    def _send(self, status: int, payload, *, cors: bool = False, content_type: str = "application/json") -> None:
+        if not isinstance(payload, (bytes, bytearray)):
+            data = json.dumps(payload).encode()
+        else:
+            data = bytes(payload)
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _file(self, path: Path, cache: str = "no-cache") -> None:
+        if not path.is_file():
+            self._send(404, {"error": "Missing file."})
+            return
+        data = path.read_bytes()
+        ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if path.suffix == ".js":
+            ctype = "text/javascript; charset=utf-8"
+        elif path.suffix == ".css":
+            ctype = "text/css; charset=utf-8"
+        elif path.suffix == ".svg":
+            ctype = "image/svg+xml"
+        elif path.suffix == ".html":
+            ctype = "text/html; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _static(self, url_path: str) -> None:
+        rel = url_path.lstrip("/")
+        if ".." in rel.split("/"):
+            self._send(404, {"error": "Missing file."})
+            return
+        path = (STATIC / rel).resolve()
+        if not str(path).startswith(str(STATIC.resolve())):
+            self._send(404, {"error": "Missing file."})
+            return
+        cache = "no-cache" if path.suffix in {".js", ".css", ".html"} else "public, max-age=3600"
+        self._file(path, cache=cache)
+
+    # ----- API -----
+
+    def _health(self, query: dict) -> None:
+        self._send(
+            200,
+            {
+                "ok": True,
+                "version": __version__,
+                "cameras": _camera_up(),
+                "speaker": hostops.service_active("raspotify"),
+            },
+        )
+
+    def _nav(self, query: dict) -> None:
+        cfg = _store.snapshot()
+        base = "http://127.0.0.1:8090"
+        display = cfg.get("display") or {}
+        self._send(
+            200,
+            {
+                "home": base + "/#home",
+                "weather": base + "/#weather",
+                "cameras": base + "/#cameras",
+                "spotify": base + "/#spotify",
+                "birds": base + "/#birds",
+                "settings": base + "/#settings",
+                "bluetooth": base + "/#bluetooth",
+                "screensaver": base + "/#screensaver",
+                "eufy": cfg.get("eufy", {}).get("url") or "https://mysecurity.eufylife.com",
+                "birdUrl": cfg.get("birdnet", {}).get("url") or "",
+                "screensaverMinutes": int(display.get("screensaverMinutes") or 5),
+                "cursorHideSeconds": int(display.get("cursorHideSeconds") or 4),
+            },
+            cors=True,
+        )
+
+    def _config(self, query: dict) -> None:
+        if self.command == "GET":
+            self._send(200, _store.snapshot())
+            return
+        if self.command != "PUT":
+            self._send(405, {"error": "Use Save on the settings screen."})
+            return
+        saved = _store.save(self._body())
+        threading.Thread(target=_sync_cameras, args=(saved,), daemon=True).start()
+        self._send(200, saved)
+
+    def _weather_route(self, query: dict) -> None:
+        cfg = _store.snapshot()
+        if self._demo(query):
+            payload = demo.weather()
+            payload["place"] = cfg.get("placeDetail") or "Cropton"
+            self._send(200, payload)
+            return
+        cached = _weather.get(55)
+        if cached:
+            self._send(200, cached)
+            return
+        self._send(200, _weather.put(_load_weather(cfg)))
+
+    def _birds_route(self, query: dict) -> None:
+        if self._demo(query):
+            self._send(200, demo.birds())
+            return
+        cfg = _store.snapshot()
+        url = (cfg.get("birdnet") or {}).get("url") or ""
+        found, today, error = birds.fetch_recent(url)
+        self._send(200, {"ok": bool(found), "birds": found, "today": today, "error": error})
+
+    def _spotify_now(self, query: dict) -> None:
+        if self._demo(query):
+            self._send(200, demo.spotify())
+            return
+        access = _spotify_access()
+        if not access:
+            self._send(
+                200,
+                {
+                    "connected": False,
+                    "playing": False,
+                    "title": "",
+                    "artist": "",
+                    "album": "",
+                    "art": "",
+                    "progress": 0,
+                    "progressMs": 0,
+                    "durationMs": 0,
+                    "volume": 50,
+                    "device": "",
+                    "devices": [],
+                    "error": "Sign in to Spotify from Settings to use the buttons. The Pi can still show up as a speaker in the Spotify app.",
+                    "demo": False,
+                },
+            )
+            return
+        try:
+            self._send(200, spotify_api.now_playing(access))
+        except PermissionError:
+            self._send(200, {"connected": False, "playing": False, "title": "", "artist": "", "error": "Spotify needs you to sign in again.", "devices": [], "demo": False})
+        except Exception as exc:  # noqa: BLE001
+            self._send(200, {"connected": True, "playing": False, "title": "", "artist": "", "error": _plain(exc), "devices": [], "demo": False})
+
+    def _spotify_login(self, query: dict) -> None:
+        cfg = _store.snapshot()
+        client_id = (cfg.get("spotify") or {}).get("clientId") or ""
+        if not client_id:
+            self._redirect("/#settings?spotify=need-id")
+            return
+        verifier = spotify_api.code_verifier()
+        state = spotify_api.code_verifier()[:24]
+        port = self.server.server_address[1]
+        redirect_uri = f"http://127.0.0.1:{port}/api/spotify/callback"
+        with _pending_lock:
+            _spotify_pending[state] = {"verifier": verifier, "redirect": redirect_uri, "at": time.time()}
+        url = spotify_api.authorize_url(client_id=client_id, redirect_uri=redirect_uri, verifier=verifier, state=state)
+        self._redirect(url)
+
+    def _spotify_callback(self, query: dict) -> None:
+        code = (query.get("code") or [""])[0]
+        state = (query.get("state") or [""])[0]
+        error = (query.get("error") or [""])[0]
+        if error or not code:
+            self._redirect("/#settings?spotify=cancelled")
+            return
+        with _pending_lock:
+            pending = _spotify_pending.pop(state, None)
+        if not pending:
+            self._redirect("/#settings?spotify=expired")
+            return
+        cfg = _store.snapshot()
+        spot = cfg.get("spotify") or {}
+        try:
+            token = spotify_api.exchange_code(
+                code=code,
+                redirect_uri=pending["redirect"],
+                verifier=pending["verifier"],
+                client_id=spot.get("clientId") or "",
+                client_secret=spot.get("clientSecret") or "",
+            )
+        except Exception:
+            self._redirect("/#settings?spotify=failed")
+            return
+        _store.update_spotify_tokens(
+            refresh=token.get("refresh_token") or "",
+            access=token.get("access_token") or "",
+            expires_at=int(token.get("expires_at") or 0),
+        )
+        self._redirect("/#spotify?linked=1")
+
+    def _spotify_command(self, query: dict) -> None:
+        if self._demo(query) or (self.headers.get("X-Dalewood-Demo") == "1"):
+            self._send(200, {"ok": True, "demo": True})
+            return
+        body = self._body() if self.command == "POST" else {}
+        if self._demo({"demo": ["1"] if body.get("demo") else ["0"]}):
+            self._send(200, {"ok": True, "demo": True})
+            return
+        access = _spotify_access()
+        if not access:
+            self._send(400, {"error": "Sign in to Spotify from Settings first."})
+            return
+        try:
+            spotify_api.command(access, str(body.get("action") or ""), body.get("value"), str(body.get("deviceId") or ""))
+        except Exception as exc:  # noqa: BLE001
+            self._send(400, {"error": _plain(exc)})
+            return
+        self._send(200, {"ok": True})
+
+    def _spotify_logout(self, query: dict) -> None:
+        _store.update_spotify_tokens(refresh="", access="", expires_at=0)
+        self._send(200, {"ok": True})
+
+    def _photos_route(self, query: dict) -> None:
+        if self._demo(query):
+            self._send(200, {"photos": demo.photos(), "error": ""})
+            return
+        cfg = _store.snapshot()
+        drive = cfg.get("drive") or {}
+        error = ""
+        items: list[dict] = []
+        folder = drive.get("folder") or ""
+        api_key = drive.get("apiKey") or ""
+        if folder:
+            try:
+                ids = photos.list_with_api_key(folder, api_key) if api_key else photos.list_public_folder(folder)
+                for ident in ids[:40]:
+                    items.append(
+                        {
+                            "id": ident,
+                            "url": f"https://drive.google.com/thumbnail?id={urllib.parse.quote(ident)}&sz=w1920",
+                            "title": "",
+                        }
+                    )
+            except Exception as exc:  # noqa: BLE001
+                error = _plain(exc)
+        local_dir = drive.get("localDir") or str(Path.home() / "Pictures" / "Dalewood")
+        for path in photos.local_images(local_dir):
+            items.append({"id": path.name, "url": "/media/local/" + urllib.parse.quote(path.name), "title": path.stem})
+        # Local files are served below only when the name matches. Register route? 
+        self._send(200, {"photos": items, "error": error})
+
+    def _frame_check(self, query: dict) -> None:
+        url = (query.get("url") or [""])[0]
+        self._send(200, _can_frame(url))
+
+    def _system(self, query: dict) -> None:
+        if self._demo(query):
+            self._send(200, demo.system())
+            return
+        level, supported = hostops.brightness_get()
+        devices, bt_error = hostops.bluetooth_devices()
+        cfg = _store.snapshot()
+        self._send(
+            200,
+            {
+                "wifi": hostops.wifi_status(),
+                "networks": hostops.wifi_networks(),
+                "brightness": level if level is not None else (cfg.get("display") or {}).get("brightness"),
+                "brightnessSupported": supported,
+                "bluetooth": devices,
+                "bluetoothError": bt_error,
+                "bluetoothOk": not bt_error,
+                "speaker": hostops.service_active("raspotify"),
+                "version": __version__,
+                "demo": False,
+            },
+        )
+
+    def _brightness(self, query: dict) -> None:
+        body = self._body()
+        try:
+            message = hostops.brightness_set(int(body.get("value")))
+        except Exception as exc:  # noqa: BLE001
+            self._send(400, {"error": _plain(exc)})
+            return
+        cfg = _store.snapshot()
+        display = dict(cfg.get("display") or {})
+        display["brightness"] = int(body.get("value"))
+        _store.save({"display": display})
+        _screen["saved"] = int(body.get("value"))
+        self._send(200, {"ok": True, "message": message})
+
+    def _wifi(self, query: dict) -> None:
+        body = self._body()
+        try:
+            message = hostops.wifi_connect(str(body.get("ssid") or ""), str(body.get("password") or ""))
+        except Exception as exc:  # noqa: BLE001
+            self._send(400, {"error": _plain(exc)})
+            return
+        self._send(200, {"ok": True, "message": message})
+
+    def _wake(self, query: dict) -> None:
+        _wake_screen()
+        self._send(200, {"ok": True})
+
+    def _update(self, query: dict) -> None:
+        try:
+            message = hostops.git_update(ROOT)
+        except Exception as exc:  # noqa: BLE001
+            self._send(400, {"error": _plain(exc)})
+            return
+        threading.Thread(target=_restart_soon, daemon=True).start()
+        self._send(200, {"ok": True, "message": message})
+
+    def _bluetooth(self, query: dict) -> None:
+        if self._demo(query):
+            payload = demo.system()
+            self._send(200, {"devices": payload["bluetooth"], "error": ""})
+            return
+        devices, error = hostops.bluetooth_devices()
+        self._send(200, {"devices": devices, "error": error})
+
+    def _bluetooth_scan(self, query: dict) -> None:
+        if self._demo(query):
+            payload = demo.system()
+            self._send(200, {"devices": payload["bluetooth"], "error": ""})
+            return
+        devices, error = hostops.bluetooth_scan()
+        self._send(200, {"devices": devices, "error": error})
+
+    def _bluetooth_use(self, query: dict) -> None:
+        body = self._body()
+        if body.get("demo"):
+            self._send(200, {"ok": True, "message": "This is a preview. On the Pi it connects the speaker."})
+            return
+        try:
+            message = hostops.bluetooth_use(str(body.get("mac") or ""))
+        except Exception as exc:  # noqa: BLE001
+            self._send(400, {"error": _plain(exc)})
+            return
+        self._send(200, {"ok": True, "message": message})
+
+    def _local_photo(self, name: str) -> None:
+        if not name or "/" in name or "\\" in name or name.startswith("."):
+            self._send(404, {"error": "That picture is not on this Pi."})
+            return
+        cfg = _store.snapshot()
+        directory = Path((cfg.get("drive") or {}).get("localDir") or (Path.home() / "Pictures" / "Dalewood")).expanduser()
+        path = (directory / name).resolve()
+        if not str(path).startswith(str(directory.resolve())) or not path.is_file():
+            self._send(404, {"error": "That picture is not on this Pi."})
+            return
+        self._file(path, cache="public, max-age=300")
+
+    def _redirect(self, url: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", url)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _proxy_camera(self) -> None:
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            self._proxy_websocket()
+            return
+        upstream = CAMERA_ORIGIN.rstrip("/") + self.path[len("/cam") :]
+        length = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(length) if length else None
+        req = urllib.request.Request(upstream, data=data, method=self.command)
+        if self.headers.get("Content-Type"):
+            req.add_header("Content-Type", self.headers["Content-Type"])
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                body = res.read()
+                self.send_response(res.status)
+                ctype = res.headers.get("Content-Type")
+                if ctype:
+                    self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+        except urllib.error.HTTPError as exc:
+            body = exc.read()
+            self.send_response(exc.code)
+            self.send_header("Content-Type", exc.headers.get("Content-Type") or "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception:
+            message = json.dumps({"error": "The camera program is not running yet. It starts with the dashboard."}).encode()
+            self.send_response(502)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(message)))
+            self.end_headers()
+            self.wfile.write(message)
+
+    def _proxy_websocket(self) -> None:
+        parsed = urllib.parse.urlsplit(CAMERA_ORIGIN)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 80
+        path = self.path[len("/cam") :]
+        try:
+            upstream = socket.create_connection((host, port), timeout=5)
+        except OSError:
+            self._send(502, {"error": "The camera program is not running yet."})
+            return
+        lines = [f"GET {path} HTTP/1.1", f"Host: {host}:{port}"]
+        for key in ("Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Origin"):
+            value = self.headers.get(key)
+            if value:
+                lines.append(f"{key}: {value}")
+        upstream.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        header = b""
+        while b"\r\n\r\n" not in header and len(header) < 65536:
+            chunk = upstream.recv(4096)
+            if not chunk:
+                break
+            header += chunk
+        self.connection.sendall(header)
+        client = self.connection
+        client.setblocking(False)
+        upstream.setblocking(False)
+        sockets = [client, upstream]
+        try:
+            while True:
+                readable, _, _ = select.select(sockets, [], [], 60)
+                if not readable:
+                    break
+                for sock in readable:
+                    other = upstream if sock is client else client
+                    try:
+                        data = sock.recv(65536)
+                    except OSError:
+                        return
+                    if not data:
+                        return
+                    other.sendall(data)
+        finally:
+            upstream.close()
+
+
+def _plain(exc: Exception) -> str:
+    text = str(exc).strip() or "Something went wrong."
+    text = re.sub(r"(api[_-]?key|application[_-]?key|client_secret|refresh_token|password)=?[^\s&]*", r"\1=…", text, flags=re.I)
+    return text[:240]
+
+
+def _camera_up() -> bool:
+    try:
+        urllib.request.urlopen(CAMERA_ORIGIN.rstrip("/") + "/api/status", timeout=1.5).read(200)
+        return True
+    except Exception:
+        return False
+
+
+def _spotify_access() -> str:
+    cfg = _store.snapshot()
+    spot = cfg.get("spotify") or {}
+    refresh = spot.get("refreshToken") or ""
+    access = spot.get("accessToken") or ""
+    expires = int(spot.get("expiresAt") or 0)
+    if access and expires > time.time() + 15:
+        return access
+    if not refresh or not spot.get("clientId"):
+        return ""
+    token = spotify_api.refresh_access(
+        refresh_token=refresh,
+        client_id=spot.get("clientId") or "",
+        client_secret=spot.get("clientSecret") or "",
+    )
+    _store.update_spotify_tokens(
+        refresh=token.get("refresh_token") or refresh,
+        access=token.get("access_token") or "",
+        expires_at=int(token.get("expires_at") or 0),
+    )
+    return token.get("access_token") or ""
+
+
+def _load_weather(cfg: dict) -> dict:
+    eco = cfg.get("ecowitt") or {}
+    place = cfg.get("placeDetail") or "Cropton"
+    tz_name = cfg.get("timezone") or "Europe/London"
+    station = None
+    history = _read_history()
+    error = ""
+    cloud_ready = all((eco.get("applicationKey"), eco.get("apiKey"), eco.get("mac")))
+    if cloud_ready:
+        try:
+            station = weather.fetch_cloud(eco["applicationKey"], eco["apiKey"], eco["mac"])
+            try:
+                history = weather.fetch_cloud_history(eco["applicationKey"], eco["apiKey"], eco["mac"], tz_name) or history
+            except Exception:
+                pass
+        except Exception as exc:  # noqa: BLE001
+            error = _plain(exc)
+    if station is None and eco.get("gatewayIp"):
+        try:
+            station = weather.fetch_gateway(eco["gatewayIp"])
+            error = ""
+        except Exception as exc:  # noqa: BLE001
+            error = error or _plain(exc)
+    forecast = None
+    try:
+        forecast = weather.fetch_forecast(float(cfg.get("latitude") or 54.283), float(cfg.get("longitude") or -0.85), tz_name)
+    except Exception:
+        forecast = None
+    if station is None and not cloud_ready and not eco.get("gatewayIp"):
+        error = "Add your Ecowitt keys, or the gateway IP, in Settings."
+    return weather.assemble(station, forecast, history, place, error)
+
+
+def _read_history() -> list[dict]:
+    try:
+        data = json.loads(_history_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict) and "ts" in item and "temp" in item][-300:]
+
+
+def _append_sample(temp: float) -> None:
+    rows = _read_history()
+    now = int(time.time())
+    if rows and now - int(rows[-1]["ts"]) < 240:
+        return
+    rows.append({"ts": now, "temp": round(temp, 1)})
+    rows = rows[-300:]
+    _history_path.parent.mkdir(parents=True, exist_ok=True)
+    _history_path.write_text(json.dumps(rows), encoding="utf-8")
+    os.chmod(_history_path, 0o600)
+
+
+def _sample_loop() -> None:
+    while True:
+        time.sleep(300)
+        try:
+            payload = _load_weather(_store.snapshot())
+            if payload.get("temp") is not None and payload.get("source") != "demo":
+                _append_sample(float(payload["temp"]))
+                _weather.put(payload)
+        except Exception:
+            continue
+
+
+def _sync_cameras(cfg: dict) -> bool:
+    cams = cfg.get("cameras") or []
+    try:
+        with urllib.request.urlopen(CAMERA_ORIGIN.rstrip("/") + "/api/cameras", timeout=3) as res:
+            existing = json.loads(res.read().decode())
+    except Exception:
+        return False
+    by_host = {str(item.get("host")): item for item in existing if isinstance(item, dict)}
+    for cam in cams:
+        host = str(cam.get("host") or "").strip()
+        if not host:
+            continue
+        body = {
+            "name": cam.get("name") or host,
+            "host": host,
+            "httpPort": int(cam.get("httpPort") or 80),
+            "rtspPort": int(cam.get("rtspPort") or 554),
+            "username": cam.get("username") or "admin",
+            "channel": int(cam.get("channel") or 1),
+            "model": cam.get("model") or "",
+        }
+        if cam.get("password"):
+            body["password"] = cam["password"]
+        payload = json.dumps(body).encode()
+        current = by_host.get(host)
+        if current:
+            url = CAMERA_ORIGIN.rstrip("/") + "/api/cameras/" + urllib.parse.quote(str(current.get("id")))
+            method = "PUT"
+        else:
+            url = CAMERA_ORIGIN.rstrip("/") + "/api/cameras"
+            method = "POST"
+        req = urllib.request.Request(url, data=payload, method=method, headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=8).read()
+        except Exception:
+            return False
+    return True
+
+
+def _camera_sync_loop() -> None:
+    last = ""
+    while True:
+        try:
+            cfg = _store.snapshot()
+            signature = json.dumps(cfg.get("cameras") or [], sort_keys=True)
+            if signature != last and _sync_cameras(cfg):
+                last = signature
+        except Exception:
+            pass
+        time.sleep(20)
+
+
+def _minutes(text: str) -> int | None:
+    if not hostops.valid_clock(text):
+        return None
+    hour, minute = text.split(":")
+    return int(hour) * 60 + int(minute)
+
+
+def _in_off_window(now: datetime, start: str, end: str) -> bool:
+    begin = _minutes(start)
+    finish = _minutes(end)
+    if begin is None or finish is None or begin == finish:
+        return False
+    current = now.hour * 60 + now.minute
+    if begin < finish:
+        return begin <= current < finish
+    return current >= begin or current < finish
+
+
+def _schedule_loop() -> None:
+    while True:
+        time.sleep(30)
+        try:
+            cfg = _store.snapshot()
+            display = cfg.get("display") or {}
+            if not display.get("screenOffEnabled"):
+                if _screen["forced_off"]:
+                    _wake_screen()
+                continue
+            off = _in_off_window(datetime.now(), str(display.get("screenOffFrom") or ""), str(display.get("screenOffUntil") or ""))
+            if off and not _screen["woken"] and not _screen["forced_off"]:
+                _screen["saved"] = int(display.get("brightness") or 80)
+                try:
+                    hostops.brightness_set(5)
+                    _screen["forced_off"] = True
+                except Exception:
+                    pass
+            elif not off:
+                if _screen["forced_off"]:
+                    try:
+                        hostops.brightness_set(int(_screen["saved"]))
+                    except Exception:
+                        pass
+                _screen["forced_off"] = False
+                _screen["woken"] = False
+        except Exception:
+            continue
+
+
+def _wake_screen() -> None:
+    if not _screen["forced_off"]:
+        return
+    try:
+        hostops.brightness_set(int(_screen["saved"] or 80))
+    except Exception:
+        return
+    _screen["forced_off"] = False
+    _screen["woken"] = True
+
+
+def _can_frame(url: str) -> dict:
+    if not url.startswith(("http://", "https://")):
+        return {"embed": False, "reason": "That address needs to start with http:// or https://."}
+    cached = _frame_cache.get(url)
+    if cached and time.time() - cached[0] < 3600:
+        return cached[1]
+    result = {"embed": True, "reason": ""}
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "DalewoodHomeTab/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as res:
+            xfo = (res.headers.get("X-Frame-Options") or "").lower()
+            csp = (res.headers.get("Content-Security-Policy") or "").lower()
+            if "deny" in xfo or "sameorigin" in xfo:
+                result = {
+                    "embed": False,
+                    "reason": "This website does not allow itself to be shown inside the dashboard. It will open on its own, with the Dalewood menu still on the left.",
+                }
+            elif "frame-ancestors" in csp and "frame-ancestors *" not in csp:
+                result = {
+                    "embed": False,
+                    "reason": "This website does not allow itself to be shown inside the dashboard. It will open on its own, with the Dalewood menu still on the left.",
+                }
+    except Exception:
+        # Still try the iframe. A LAN name often fails this check from a cold boot
+        # and then answers a moment later.
+        result = {"embed": True, "reason": ""}
+    _frame_cache[url] = (time.time(), result)
+    return result
+
+
+def _restart_soon() -> None:
+    time.sleep(1)
+    hostops.restart_services()

@@ -1,0 +1,98 @@
+Dalewood Farm Cameras on a Fire TV Stick
+========================================
+
+This is a separate app from the page on the PC. Once it is installed, the
+Firestick talks to the cameras itself. The laptop does not have to stay on.
+
+The cameras stay as they are: web port 80, RTSP port 554. Port 8000 is only
+for iVMS-4200 and is not used.
+
+You need the Firestick and the laptop on the same house Wi-Fi.
+
+
+Install with the laptop (the easy way)
+---------------------------------------
+
+1. On the Firestick, go to Settings, My Fire TV, About.
+   Click the name of the stick 7 times until it says you are a developer.
+2. Go back one screen. Open Developer options.
+   Turn on ADB debugging.
+   Turn on Install unknown apps.
+3. Note the stick's IP address. It is under Settings, My Fire TV, About,
+   Network.
+4. On the laptop, unzip Dalewood-Farm-Cameras-FireTV.zip.
+5. Double-click install-to-firestick.bat.
+6. Type the Firestick's IP address and press Enter.
+7. Look at the TV. A box asks "Allow USB debugging?" or "Allow network
+   debugging?". Tick Always allow, then Allow.
+8. The script installs the app. Open Dalewood Farm Cameras from the Fire TV
+   home screen. The icon says Dalewood Farm Cameras.
+
+
+Install with the Downloader app
+--------------------------------
+
+1. On the Firestick, search the Amazon Appstore for Downloader and install it.
+   When it asks, allow unknown apps for Downloader.
+2. On the laptop, double-click start.bat and leave the window open.
+3. On the Firestick, open Downloader.
+4. Type the address shown on the laptop under "On your phone", then add
+   /Dalewood-Farm-Cameras.apk
+   Example: http://192.168.1.20:8787/Dalewood-Farm-Cameras.apk
+5. Download, then Install.
+6. Open Dalewood Farm Cameras.
+
+
+Put the cameras in the app
+---------------------------
+
+Typing passwords with the Fire remote is slow. Use the house PC instead.
+
+1. On the laptop, open Dalewood Farm Cameras in the browser.
+2. On the Settings page, find Fire TV. A 6 digit code is shown.
+3. On the Firestick, open the app, choose Set up, then Import from the house PC.
+4. Select the PC, then enter that code with the arrows:
+   left and right move along the digits, up and down change a digit,
+   then press Select.
+5. Press Back. The cameras appear in a row. The small pictures are the
+   lighter sub streams.
+6. Leave Dalewood Farm Cameras open on the stick. A message says it is
+   linked to the house PC. On the laptop, Send to TV then opens that
+   camera on this television. If you have more than one stick, each one
+   is listed by name.
+
+You can also choose Find cameras. That searches the Wi-Fi. You still type
+each password once.
+
+Or choose Type an address. The arrows change 192.168.1.80 one number at a
+time. The three cameras are .80, .81 and .82.
+
+
+Watching and moving
+-------------------
+
+Select a camera for the large picture (the main stream).
+
+Arrows move the camera. Let go and it stops.
+Rewind zooms out. Fast-forward zooms in.
+Number keys 1 to 9 go to a preset.
+Menu saves the view you are looking at as the next preset.
+Play saves a snapshot on the Firestick.
+Back returns to all the cameras.
+
+On the laptop you can also press Full screen, double-click the picture,
+or press F. Esc leaves full screen. Cast, in Chrome or Edge, sends one
+camera to a Chromecast or Google TV. Win+K mirrors the laptop screen to
+a Miracast television.
+
+If a camera says it has locked logins, wait the number of minutes it shows.
+Do not keep trying. Too many wrong passwords makes the wait longer.
+
+
+If the stick cannot see the laptop
+-----------------------------------
+
+Both must be on the house Wi-Fi, not mobile data.
+If Windows calls the Wi-Fi Public, set it to Private:
+Settings, Network and internet, Wi-Fi, the house network, Private.
+Or allow Dalewood Farm Cameras and adb through the firewall for Public.

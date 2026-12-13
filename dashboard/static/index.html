@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Dalewood Farm</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="stage">
+  <div class="bgphoto"></div>
+  <div id="view"></div>
+  <div id="saver" hidden></div>
+  <button id="handle" type="button" aria-label="Open the menu" title="Menu"><i></i></button>
+  <button id="scrim" type="button" aria-label="Close the menu" hidden></button>
+  <nav id="panel" aria-label="Dalewood Farm">
+    <div class="p-brand">
+      <div class="badge" aria-hidden="true">
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 5l8 6.5"/><path d="M7 10.5V19h10v-8.5"/></svg>
+      </div>
+      <div>
+        <div class="t1">Dalewood Farm</div>
+        <div class="t2">Cropton · Home hub</div>
+      </div>
+    </div>
+    <button class="p-item" type="button" data-go="home"><span class="ico"></span>Home</button>
+    <button class="p-item" type="button" data-go="weather"><span class="ico"></span>Weather<span class="sub" data-sub="weather"></span></button>
+    <button class="p-item" type="button" data-go="cameras"><span class="ico"></span>Cameras<span class="sub" data-sub="cameras"></span></button>
+    <button class="p-item" type="button" data-go="eufy"><span class="ico"></span>Eufy cameras<span class="sub" data-sub="eufy"></span></button>
+    <button class="p-item" type="button" data-go="spotify"><span class="ico"></span>Spotify<span class="sub" data-sub="spotify"></span></button>
+    <button class="p-item" type="button" data-go="birds"><span class="ico"></span>BirdNET<span class="sub" data-sub="birds"></span></button>
+    <div class="p-sep"></div>
+    <button class="p-item" type="button" data-go="settings"><span class="ico"></span>Settings</button>
+    <button class="p-item kb-link" type="button" data-act="keyboard"><span class="ico"></span>Keyboard</button>
+    <div class="p-foot"><span class="dot"></span><span data-sub="foot">Starting…</span></div>
+    <button class="edge" type="button" data-act="close-panel" aria-label="Close the menu"></button>
+  </nav>
+  <div id="toast" hidden></div>
+</div>
+<script src="/keyboard.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

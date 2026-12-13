@@ -1,0 +1,16 @@
+[Unit]
+Description=Dalewood Farm Cameras
+After=network-online.target dalewood-home-tab.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=/opt/dalewood-home-tab/camera
+ExecStart=/opt/dalewood-home-tab/camera/dist/dalewood-cameras --addr 127.0.0.1:8787 --config @HOME@/.config/dalewood-home-tab/cameras.json
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+{
+  "name": "Dalewood Farm Cameras",
+  "short_name": "Dalewood Farm Cameras",
+  "description": "Live view and PTZ control for the Dalewood Farm Hikvision cameras.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#143528",
+  "theme_color": "#143528",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

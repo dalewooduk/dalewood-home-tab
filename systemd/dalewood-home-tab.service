@@ -1,0 +1,19 @@
+[Unit]
+Description=Dalewood Home Tab
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=/opt/dalewood-home-tab
+Environment=PYTHONUNBUFFERED=1
+Environment=DALEWOOD_PORT=8090
+Environment=DALEWOOD_CONFIG=@HOME@/.config/dalewood-home-tab/config.json
+ExecStart=/usr/bin/python3 -m dashboard
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

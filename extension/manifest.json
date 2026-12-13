@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Dalewood Home Tab",
+  "version": "1.0.0",
+  "description": "Keeps the Dalewood Farm menu, pointer and keyboard available on Eufy and BirdNET.",
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": ["http://127.0.0.1:8090/*", "http://localhost:8090/*"],
+      "js": ["keyboard.js", "overlay.js"],
+      "css": ["overlay.css"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

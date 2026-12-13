@@ -1,0 +1,168 @@
+"""Checks that stay on this computer: no farm network and no secrets required."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+
+from dashboard import birds, photos, weather
+from dashboard.configstore import Store, default_config
+from dashboard.server import Handler
+from http.server import ThreadingHTTPServer
+
+import dashboard.server as server_mod
+
+
+class WeatherTests(unittest.TestCase):
+    def test_compass_and_uv(self):
+        self.assertEqual(weather.compass_point(247), "WSW")
+        self.assertEqual(weather.compass_point(0), "N")
+        self.assertEqual(weather.uv_label(1), "Low")
+
+    def test_cloud_realtime_units_come_out_metric(self):
+        payload = {
+            "code": 0,
+            "data": {
+                "outdoor": {
+                    "temperature": {"value": "4.2", "unit": "°C", "time": "1700000000"},
+                    "feels_like": {"value": "1.1", "unit": "°C"},
+                    "dew_point": {"value": "2.2", "unit": "°C"},
+                    "humidity": {"value": "87", "unit": "%"},
+                },
+                "indoor": {"temperature": {"value": "65.5", "unit": "°F"}, "humidity": {"value": "52", "unit": "%"}},
+                "rainfall": {"rain_rate": {"value": "0.4", "unit": "mm/h"}, "daily": {"value": "0.14", "unit": "in"}},
+                "wind": {"wind_speed": {"value": "5", "unit": "m/s"}, "wind_gust": {"value": "10", "unit": "mph"}, "wind_direction": {"value": "247"}},
+                "pressure": {"relative": {"value": "29.77", "unit": "inHg"}},
+                "solar_and_uvi": {"solar": {"value": "86", "unit": "W/m²"}, "uvi": {"value": "1"}},
+            },
+        }
+        got = weather.parse_cloud_realtime(payload)
+        self.assertAlmostEqual(got["temp"], 4.2, places=1)
+        self.assertAlmostEqual(got["indoorTemp"], 18.6, places=1)
+        self.assertAlmostEqual(got["rainToday"], 0.14 * 25.4, places=1)
+        self.assertAlmostEqual(got["windSpeed"], 18.0, places=1)
+        self.assertEqual(got["windDir"] if "windDir" in got else weather.compass_point(got["windDeg"]), "WSW")
+        self.assertGreater(got["pressure"], 1000)
+
+    def test_gateway_live_data(self):
+        payload = {
+            "common_list": [
+                {"id": "0x02", "val": "4.2", "unit": "C"},
+                {"id": "0x07", "val": "87%"},
+                {"id": "0x0B", "val": "5 m/s"},
+                {"id": "0x0A", "val": "247"},
+                {"id": "0x17", "val": "1"},
+                {"id": "0x15", "val": "86 W/m2"},
+            ],
+            "rain": [{"id": "0x0E", "val": "0.4 mm/Hr"}, {"id": "0x10", "val": "3.6 mm"}],
+            "wh25": [{"intemp": "18.6", "unit": "C", "inhumi": "52%", "rel": "1008 hPa"}],
+        }
+        got = weather.parse_gateway(payload)
+        self.assertAlmostEqual(got["temp"], 4.2)
+        self.assertAlmostEqual(got["windSpeed"], 18.0, places=1)
+        self.assertAlmostEqual(got["rainToday"], 3.6)
+        self.assertAlmostEqual(got["indoorTemp"], 18.6)
+        self.assertAlmostEqual(got["pressure"], 1008)
+
+    def test_history_list_converts_fahrenheit(self):
+        payload = {"data": {"outdoor": {"temperature": {"unit": "°F", "list": {"1700000000": "39.6", "1700003600": "41.0"}}}}}
+        points = weather.parse_cloud_history(payload)
+        self.assertEqual(len(points), 2)
+        self.assertAlmostEqual(points[0]["temp"], 4.2, places=1)
+
+
+class PhotoAndBirdTests(unittest.TestCase):
+    def test_folder_ids(self):
+        self.assertEqual(photos.folder_id("https://drive.google.com/drive/folders/abcDEF-123_xyz"), "abcDEF-123_xyz")
+        self.assertEqual(photos.folder_id("https://drive.google.com/open?id=abcDEF1234"), "abcDEF1234")
+        self.assertEqual(photos.folder_id("abcDEF1234567890"), "abcDEF1234567890")
+        self.assertEqual(photos.folder_id("not a link"), "")
+
+    def test_embed_html(self):
+        html = '<a href="https://drive.google.com/file/d/FILEID1234567890/view">x</a><div id="entry-OTHERID1234567890">'
+        ids = photos.parse_embed_html(html)
+        self.assertIn("FILEID1234567890", ids)
+        self.assertIn("OTHERID1234567890", ids)
+
+    def test_bird_shapes(self):
+        go = {"detections": [{"commonName": "European Robin", "confidence": 0.96, "timestamp": "2026-12-12T14:52:00Z", "source": "Garden feeder"}]}
+        rows, today = birds.parse_any(go)
+        self.assertEqual(rows[0]["name"], "European Robin")
+        self.assertEqual(rows[0]["confidence"], 96)
+        self.assertEqual(rows[0]["time"], "14:52")
+        self.assertEqual(today, 1)
+        plain = [{"com_name": "Blue Tit", "confidence": 88, "time": "14:37"}]
+        rows, _today = birds.parse_any(plain)
+        self.assertEqual(rows[0]["name"], "Blue Tit")
+        self.assertEqual(birds.parse_any({"nope": 1})[0], [])
+
+
+class ConfigTests(unittest.TestCase):
+    def test_file_is_private_and_blank_password_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            store = Store(path)
+            saved = store.save({"cameras": [{"name": "Yard", "host": "192.168.1.80", "password": "not-a-real-password", "username": "admin"}]})
+            mode = stat.S_IMODE(path.stat().st_mode)
+            self.assertEqual(mode, 0o600)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+            again = store.save({"cameras": [{"name": "Yard", "host": "192.168.1.80", "password": "", "username": "admin"}]})
+            self.assertEqual(again["cameras"][0]["password"], "not-a-real-password")
+            self.assertEqual(saved["placeName"], "Dalewood Farm")
+            text = path.read_text()
+            self.assertNotIn("sk_live", text)
+            defaults = default_config()
+            self.assertEqual(defaults["cameras"][0]["host"], "192.168.1.80")
+            self.assertEqual(defaults["cameras"][1]["host"], "192.168.1.81")
+            self.assertEqual(defaults["cameras"][2]["host"], "192.168.1.82")
+            self.assertFalse(defaults["ecowitt"]["apiKey"])
+
+
+class ServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        path = Path(cls.tmp.name) / "config.json"
+        server_mod._store = Store(path)
+        server_mod._history_path = Path(cls.tmp.name) / "history.json"
+        server_mod._photo_cache = Path(cls.tmp.name) / "photos"
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.tmp.cleanup()
+
+    def get(self, path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as res:
+            return res.status, res.read()
+
+    def test_demo_weather_and_nav_hides_secrets(self):
+        server_mod._store.save({"ecowitt": {"apiKey": "should-not-appear-in-nav", "applicationKey": "app", "mac": "001122334455"}})
+        status, body = self.get("/api/weather?demo=1")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["temp"], 4.2)
+        self.assertEqual(data["condition"], "Light rain")
+        status, body = self.get("/api/nav")
+        text = body.decode()
+        self.assertNotIn("should-not-appear", text)
+        self.assertNotIn("apiKey", text)
+        self.assertIn("#home", text)
+        status, page = self.get("/")
+        self.assertIn(b"Dalewood Farm", page)
+        status, birds_body = self.get("/api/birds?demo=1")
+        self.assertEqual(json.loads(birds_body)["birds"][0]["name"], "Robin")
+
+
+if __name__ == "__main__":
+    unittest.main()

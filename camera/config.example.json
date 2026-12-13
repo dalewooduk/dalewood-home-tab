@@ -1,0 +1,4 @@
+{
+  "cameras": [],
+  "_help": "Add cameras from the Settings page. The web port is usually 80. The RTSP port is usually 554. Port 8000 is the iVMS-4200 SDK port and is not used here. Do not put a real camera password in this example."
+}
