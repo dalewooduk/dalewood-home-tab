@@ -118,15 +118,48 @@ def brightness_get() -> tuple[int | None, bool]:
     return None, True
 
 
-def brightness_set(percent: int) -> str:
-    percent = max(5, min(100, int(percent)))
+def clamp_brightness(percent: int, allow_off: bool = False) -> int:
+    """Keep a chosen brightness in range. Normal use never goes fully black."""
+    low = 0 if allow_off else 5
+    try:
+        value = int(percent)
+    except (TypeError, ValueError):
+        value = 80
+    return max(low, min(100, value))
+
+
+def _sysfs_brightness(percent: int) -> bool:
+    """Write the Touch Display backlight directly when brightnessctl is missing."""
+    root = Path("/sys/class/backlight")
+    if not root.is_dir():
+        return False
+    wrote = False
+    for device in sorted(root.iterdir()):
+        path = device / "brightness"
+        maximum = device / "max_brightness"
+        try:
+            top = int(maximum.read_text(encoding="utf-8").strip()) if maximum.is_file() else 255
+            level = 0 if percent <= 0 else max(1, round(top * percent / 100))
+            path.write_text(str(level), encoding="utf-8")
+            wrote = True
+        except (OSError, ValueError):
+            continue
+    return wrote
+
+
+def brightness_set(percent: int, allow_off: bool = False) -> str:
+    percent = clamp_brightness(percent, allow_off=allow_off)
     if not which("brightnessctl"):
+        if _sysfs_brightness(percent):
+            return "The screen is off." if percent == 0 else f"Brightness is {percent}%."
         raise RuntimeError("Brightness control is not available on this computer. It works on the Pi touch display.")
     proc = _run(["brightnessctl", "set", f"{percent}%"])
     if proc.returncode != 0 and which("sudo"):
         proc = _run(["sudo", "-n", "brightnessctl", "set", f"{percent}%"])
-    if proc.returncode != 0:
+    if proc.returncode != 0 and not _sysfs_brightness(percent):
         raise RuntimeError("The screen brightness could not be changed.")
+    if percent == 0:
+        return "The screen is off."
     return f"Brightness is {percent}%."
 
 

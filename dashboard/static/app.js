@@ -57,6 +57,11 @@
     pointerDown: false,
     players: [],
     setupStep: 0,
+    screenOff: false,
+    returnRoute: "",
+    externalReturn: "",
+    swallowUntil: 0,
+    msPerMinute: 60000,
   };
   window.Dalewood = state;
 
@@ -140,32 +145,139 @@
     hideTimer = setTimeout(() => document.documentElement.classList.add("cursor-hidden"), seconds * 1000);
   }
 
-  let idleTimer = 0;
-  function armIdle() {
-    clearTimeout(idleTimer);
-    const minutes = state.config && state.config.display ? Number(state.config.display.screensaverMinutes) : 5;
-    if (!minutes || state.route === "screensaver" || state.route === "setup") return;
-    idleTimer = setTimeout(() => { location.hash = "screensaver"; }, minutes * 60 * 1000);
+  const AWAKE_SECTIONS = ["home", "weather", "cameras", "spotify", "eufy", "birds", "settings"];
+  let saverTimer = 0;
+  let offTimer = 0;
+  let enteringSaver = false;
+
+  function minutesOf(value, fallback) {
+    if (value === undefined || value === null || value === "") return fallback;
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(0, number) : fallback;
+  }
+
+  function keepsScreenOn(route) {
+    if (route === "setup") return true;
+    if (route === "screensaver") return false;
+    const map = (state.config && state.config.display && state.config.display.keepAwake) || {};
+    if (Object.prototype.hasOwnProperty.call(map, route)) return !!map[route];
+    return route === "cameras" || route === "eufy";
+  }
+
+  function asleep() {
+    return state.screenOff || state.route === "screensaver";
+  }
+
+  function showBlank() {
+    const blank = document.getElementById("powerblank");
+    if (blank) blank.classList.add("on");
+  }
+
+  function hideBlank() {
+    const blank = document.getElementById("powerblank");
+    if (blank) blank.classList.remove("on");
+  }
+
+  function showSaver() {
+    if (state.screenOff || keepsScreenOn(state.route) || state.route === "setup" || state.route === "screensaver") return;
+    state.returnRoute = state.route || "home";
+    if (location.hash !== "#screensaver") {
+      enteringSaver = true;
+      location.hash = "screensaver";
+    }
+  }
+
+  function blankScreen() {
+    if (keepsScreenOn(state.route) || state.route === "setup") return;
+    if (!state.returnRoute) state.returnRoute = state.route === "screensaver" ? "home" : (state.route || "home");
+    state.screenOff = true;
+    showBlank();
+    if (!state.demo) fetch("/api/system/blank", { method: "POST" }).catch(() => {});
+  }
+
+  function resumeAfterWake() {
+    refresh().then(() => {
+      paintPanel();
+      if (state.route === "home") refreshHomeStills();
+      if (state.route === "screensaver") renderSaver();
+    }).catch(() => {});
+  }
+
+  function wakeFromIdle() {
+    const wasOff = state.screenOff;
+    const wasSaver = state.route === "screensaver";
+    if (!wasOff && !wasSaver) return;
+    state.screenOff = false;
+    hideBlank();
+    clearTimeout(saverTimer);
+    clearTimeout(offTimer);
+    const external = state.externalReturn;
+    state.externalReturn = "";
+    if (!state.demo) fetch("/api/system/wake", { method: "POST" }).catch(() => {});
+    if (external) {
+      location.href = external;
+      return;
+    }
+    const back = state.returnRoute || "home";
+    state.returnRoute = "";
+    if (wasSaver || location.hash === "#screensaver") {
+      if (location.hash === "#" + back) applyRoute();
+      else location.hash = back;
+    }
+    armIdle(true);
+    if (wasOff) resumeAfterWake();
+  }
+
+  function armIdle(fromActivity) {
+    clearTimeout(saverTimer);
+    saverTimer = 0;
+    if (fromActivity || state.screenOff || keepsScreenOn(state.route) || state.route === "setup") {
+      clearTimeout(offTimer);
+      offTimer = 0;
+    }
+    if (state.screenOff) return;
+    if (keepsScreenOn(state.route) || state.route === "setup") return;
+    const display = (state.config && state.config.display) || {};
+    const saverMin = minutesOf(display.screensaverMinutes, 2);
+    const offMin = minutesOf(display.screenOffMinutes, 10);
+    const scale = state.msPerMinute || 60000;
+    if (state.route !== "screensaver" && saverMin > 0) saverTimer = setTimeout(showSaver, saverMin * scale);
+    if (offMin > 0 && !offTimer) offTimer = setTimeout(blankScreen, offMin * scale);
   }
 
   function noteActivity(event) {
     if (event && event.pointerType === "touch" && event.type === "pointermove") return;
+    if (asleep()) {
+      if (event && event.type === "pointermove" && event.pointerType === "mouse" && (event.movementX || event.movementY)) {
+        wakeFromIdle();
+      }
+      return;
+    }
     if (event && event.type === "pointermove") {
       if (!event.movementX && !event.movementY && event.pointerType === "mouse") return;
       armCursor();
     }
-    if (state.route === "screensaver" && event && (event.type === "pointerdown" || event.type === "pointermove" || event.type === "keydown")) {
-      const openMenu = event.target && event.target.closest && event.target.closest("#handle");
-      if (openMenu) skipHandleClick = true;
-      location.hash = "home";
-      if (openMenu) openPanel(true);
-      return;
-    }
-    armIdle();
-    if (event && event.type === "pointerdown") {
+    armIdle(true);
+    if (event && event.type === "pointerdown" && !state.demo) {
       fetch("/api/system/wake", { method: "POST" }).catch(() => {});
     }
   }
+
+  window.addEventListener("pointerdown", (event) => {
+    if (!asleep()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    state.swallowUntil = Date.now() + 700;
+    wakeFromIdle();
+  }, true);
+  window.addEventListener("click", (event) => {
+    if (Date.now() < state.swallowUntil || asleep()) {
+      event.preventDefault();
+      event.stopPropagation();
+      state.swallowUntil = Date.now() + 400;
+      if (asleep()) wakeFromIdle();
+    }
+  }, true);
 
   let closeTimer = 0;
   let pinned = false;
@@ -611,15 +723,18 @@
             ${field("Eufy website", "eufyUrl", (cfg.eufy || {}).url, "text", true)}
             <label class="field wide">Names for the Eufy cameras on the home screen<textarea name="eufyNames">${esc((cfg.eufy || {}).names || "")}</textarea></label>
           </div>`)}
-        ${card("Screen", "The pointer hides itself after a few seconds and comes back when you move the mouse. The slideshow starts when nobody has touched the screen.", `
+        ${card("Screen", "The pointer hides itself after a few seconds and comes back when you move the mouse. After nobody has touched the screen, the slideshow starts, and later the display switches off. A touch, a key, or moving the mouse wakes it and brings you back to the same page. The waking touch does not press a button.", `
           <div class="fields">
             ${field("Brightness (percent)", "brightness", display.brightness, "number")}
-            ${field("Slideshow after this many minutes (0 leaves it off)", "screensaverMinutes", display.screensaverMinutes, "number")}
+            ${field("Slideshow after this many minutes (0 means never)", "screensaverMinutes", minutesOf(display.screensaverMinutes, 2), "number")}
+            ${field("Screen off after this many minutes (0 means never)", "screenOffMinutes", minutesOf(display.screenOffMinutes, 10), "number")}
             ${field("Hide the pointer after this many seconds", "cursorHideSeconds", display.cursorHideSeconds, "number")}
             ${field("Screen off from", "screenOffFrom", display.screenOffFrom)}
             ${field("Screen back on at", "screenOffUntil", display.screenOffUntil)}
           </div>
-          <label class="check"><input type="checkbox" name="screenOffEnabled" ${display.screenOffEnabled ? "checked" : ""}> Turn the screen off overnight</label>`)}
+          <label class="check"><input type="checkbox" name="screenOffEnabled" ${display.screenOffEnabled ? "checked" : ""}> Turn the screen off overnight</label>
+          <p class="hint">Keep the screen on for these pages. Live cameras and Eufy stay on unless you untick them.</p>
+          ${AWAKE_SECTIONS.map((name) => `<label class="check"><input type="checkbox" name="keep-${name}" ${keepsScreenOn(name) ? "checked" : ""}> ${name === "eufy" ? "Eufy" : name.charAt(0).toUpperCase() + name.slice(1)}</label>`).join("")}`)}
         ${card("Wi-Fi, sound and updates", "Wi-Fi details, a Bluetooth speaker, and the button that fetches the latest dashboard.", `
           <p class="hint" id="wifi-line">Loading this Pi’s network…</p>
           <div class="actions">
@@ -673,9 +788,10 @@
     if (step === 5) body = `<h2>BirdNET and Eufy</h2><p class="hint">BirdNET opens the Birdy page on the bird computer. Eufy opens Eufy’s website. The menu stays on the left of both.</p>
       ${field("BirdNET address", "birdUrl", (state.config.birdnet || {}).url, "text", true)}
       ${field("Eufy website", "eufyUrl", (state.config.eufy || {}).url, "text", true)}`;
-    if (step === 6) body = `<h2>Screen</h2><p class="hint">Choose how bright the screen is, and when the slideshow starts.</p>
+    if (step === 6) body = `<h2>Screen</h2><p class="hint">The slideshow starts after 2 minutes with nobody touching the screen. The display switches off after 10 minutes. Type 0 for either one to leave it on. Cameras and Eufy stay lit.</p>
       ${field("Brightness", "brightness", (state.config.display || {}).brightness, "number")}
-      ${field("Minutes before the slideshow", "screensaverMinutes", (state.config.display || {}).screensaverMinutes, "number")}`;
+      ${field("Minutes before the slideshow (0 means never)", "screensaverMinutes", minutesOf((state.config.display || {}).screensaverMinutes, 2), "number")}
+      ${field("Minutes before the screen switches off (0 means never)", "screenOffMinutes", minutesOf((state.config.display || {}).screenOffMinutes, 10), "number")}`;
     if (step === 7) body = `<h2>You’re ready</h2><p class="hint">The home screen is one tap away. You can change any of this later in Settings. Nothing you typed is sent anywhere except the services you signed in to, such as Ecowitt and Spotify.</p>`;
     view.innerHTML = `<div class="page">${pageHead("Set up", "Step " + (step + 1) + " of " + steps.length)}
       <form class="settings" id="setup-form"><section class="glass card">
@@ -815,9 +931,16 @@
     if (get("birdUrl") != null) cfg.birdnet.url = get("birdUrl");
     if (get("eufyUrl") != null) cfg.eufy.url = get("eufyUrl");
     if (get("eufyNames") != null) cfg.eufy.names = get("eufyNames");
-    ["brightness", "screensaverMinutes", "cursorHideSeconds", "screenOffFrom", "screenOffUntil"].forEach((key) => {
+    ["brightness", "screensaverMinutes", "screenOffMinutes", "cursorHideSeconds", "screenOffFrom", "screenOffUntil"].forEach((key) => {
       if (get(key) != null && get(key) !== "") cfg.display[key] = key.endsWith("From") || key.endsWith("Until") ? get(key) : Number(get(key));
     });
+    if (form.querySelector("[name=keep-cameras]")) {
+      cfg.display.keepAwake = {};
+      AWAKE_SECTIONS.forEach((name) => {
+        const box = form.querySelector("[name=keep-" + name + "]");
+        cfg.display.keepAwake[name] = !!(box && box.checked);
+      });
+    }
     if (form.querySelector("[name=screenOffEnabled]")) cfg.display.screenOffEnabled = form.querySelector("[name=screenOffEnabled]").checked;
     if (form.querySelector("[name=cam0name]")) {
       cfg.cameras = [0, 1, 2].map((i) => ({
@@ -1010,6 +1133,13 @@
   document.addEventListener("pointerdown", (event) => { state.pointerDown = true; noteActivity(event); }, true);
   document.addEventListener("pointerup", () => { state.pointerDown = false; }, true);
   document.addEventListener("keydown", (event) => {
+    if (asleep()) {
+      event.preventDefault();
+      event.stopPropagation();
+      state.swallowUntil = Date.now() + 700;
+      wakeFromIdle();
+      return;
+    }
     noteActivity(event);
     const tag = (event.target && event.target.tagName) || "";
     if (tag === "INPUT" || tag === "TEXTAREA") return;
@@ -1025,6 +1155,7 @@
     }
   });
   document.addEventListener("keyup", (event) => {
+    if (Date.now() < state.swallowUntil) return;
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) sendPtz(0, 0, 0);
   });
 
@@ -1081,7 +1212,11 @@
       state.previewFresh = true;
     }
     applyRoute();
-    armIdle();
+    if (enteringSaver) {
+      enteringSaver = false;
+      return;
+    }
+    if (!state.screenOff) armIdle(true);
   });
   window.addEventListener("resize", fit);
   window.addEventListener("message", (event) => {
@@ -1095,12 +1230,12 @@
     }
   }, 1000);
   setInterval(() => {
-    if (state.route !== "screensaver" || !state.photos.length) return;
+    if (state.screenOff || state.route !== "screensaver" || !state.photos.length) return;
     state.photoIndex = (state.photoIndex + 1) % state.photos.length;
     renderSaver();
   }, 20000);
   setInterval(() => {
-    if (state.pointerDown) return;
+    if (state.screenOff || state.pointerDown) return;
     refresh().then(() => {
       paintPanel();
       if (!STABLE.has(state.route)) { state.force = true; applyRoute(); }
@@ -1109,12 +1244,12 @@
     }).catch(() => {});
   }, 30000);
   setInterval(() => {
-    if (state.demo || state.route !== "home") return;
+    if (state.screenOff || state.demo || state.route !== "home") return;
     refreshHomeStills();
     document.querySelectorAll(".feed .stamp").forEach((el) => { el.textContent = clockStamp(); });
   }, PREVIEW_MS);
   setInterval(() => {
-    if (state.demo) return;
+    if (state.screenOff || state.demo) return;
     api("/api/birds").then((data) => {
       state.birds = data;
       paintPanel();
@@ -1140,8 +1275,36 @@
     applyRoute();
     if (params.get("panel") === "open") openPanel(true);
     armCursor();
-    armIdle();
+    const back = params.get("back") || "";
+    if (allowedReturn(back)) state.externalReturn = back;
+    const offAt = Number(params.get("offat") || 0);
+    armIdle(true);
+    if (offAt > Date.now()) {
+      clearTimeout(offTimer);
+      offTimer = setTimeout(blankScreen, offAt - Date.now());
+    } else if (offAt > 0) {
+      blankScreen();
+    }
+    window.DalewoodScreen = {
+      keeps: keepsScreenOn,
+      arm() { armIdle(true); },
+      setMinute(ms) { state.msPerMinute = ms; },
+      dark() { return state.screenOff; },
+    };
     document.documentElement.dataset.ready = "1";
+  }
+
+  function allowedReturn(url) {
+    if (!url) return false;
+    try {
+      const parsed = new URL(url);
+      const display = state.config || {};
+      const eufy = new URL((display.eufy && display.eufy.url) || "https://mysecurity.eufylife.com");
+      const bird = new URL((display.birdnet && display.birdnet.url) || "http://birdnetpi1.local:3001/");
+      return parsed.origin === eufy.origin || parsed.origin === bird.origin;
+    } catch (err) {
+      return false;
+    }
   }
   boot();
 })();

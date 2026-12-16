@@ -150,7 +150,7 @@ The latest-bird card asks Birdy for today’s detections (`/api/detections/today
 
 ## Screen, Wi-Fi and updates
 
-**Settings** has the brightness, how long to wait before the slideshow, and an optional time to turn the screen off overnight (for example 22:00 until 06:30). Touching the screen in the night turns it back on until morning.
+**Settings** has the brightness and two idle times. After 2 minutes with nobody touching the screen, the photo slideshow starts. After 10 minutes, the display switches fully off. Type 0 in either box to leave that step off. Both can be changed, including to never. A touch, a key, or moving the mouse wakes the screen and returns to the same page. The touch that wakes it does not press whatever is underneath. Cameras and Eufy stay on and never start the slideshow or switch the screen off, unless you untick them under Settings → Screen. While the screen is off, the Pi stops asking the cameras, Spotify and Birdy for updates, and starts again as soon as the screen wakes. There is also an optional time to turn the screen off overnight (for example 22:00 until 06:30). Touching the screen in the night turns it back on until morning.
 
 The Wi-Fi name and IP address are shown there. You can join a different network from the same page.
 

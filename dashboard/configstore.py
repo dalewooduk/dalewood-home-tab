@@ -71,11 +71,14 @@ def default_config() -> dict:
         "eufy": {"url": "https://mysecurity.eufylife.com", "names": "Driveway\nField Gate\nBarn Side"},
         "display": {
             "brightness": 80,
-            "screensaverMinutes": 5,
+            "screensaverMinutes": 2,
+            "screenOffMinutes": 10,
             "cursorHideSeconds": 4,
             "screenOffEnabled": False,
             "screenOffFrom": "22:00",
             "screenOffUntil": "06:30",
+            # Cameras and Eufy stay lit. Every other section can sleep.
+            "keepAwake": {"cameras": True, "eufy": True},
         },
     }
 

@@ -139,6 +139,95 @@ class SidebarBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_section_timeout_blank_and_wake(self):
+        from playwright.sync_api import sync_playwright
+
+        url = f"http://127.0.0.1:{self.port}/?demo=1#home"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(has_touch=True, viewport={"width": 1366, "height": 768})
+            page = context.new_page()
+            try:
+                page.goto(url, wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                page.evaluate(
+                    """() => {
+                        const state = window.Dalewood;
+                        state.config.display.screensaverMinutes = 4;
+                        state.config.display.screenOffMinutes = 6;
+                        state.config.display.keepAwake = { cameras: true, eufy: true };
+                        window.__weather = 0;
+                        window.__marks = { t0: Date.now(), saver: 0, off: 0 };
+                        const orig = window.fetch;
+                        window.fetch = (input, ...rest) => {
+                            if (String(input).includes("/api/weather")) window.__weather += 1;
+                            return orig(input, ...rest);
+                        };
+                        window.addEventListener("hashchange", () => {
+                            if (location.hash === "#screensaver" && !window.__marks.saver) window.__marks.saver = Date.now();
+                        });
+                        const blank = document.getElementById("powerblank");
+                        new MutationObserver(() => {
+                            if (blank.classList.contains("on") && !window.__marks.off) window.__marks.off = Date.now();
+                        }).observe(blank, { attributes: true });
+                        window.DalewoodScreen.setMinute(100);
+                        window.DalewoodScreen.arm();
+                    }"""
+                )
+                page.wait_for_function("() => location.hash === '#screensaver'", timeout=4000)
+                page.wait_for_function("() => document.getElementById('powerblank').classList.contains('on')", timeout=4000)
+                marks = page.evaluate("() => window.__marks")
+                self.assertGreater(marks["saver"], 0)
+                self.assertGreater(marks["off"], marks["saver"])
+                self.assertLess(marks["off"] - marks["saver"], 450, marks)
+                self.assertLess(marks["off"] - marks["t0"], 1000, marks)
+                self.assertTrue(page.evaluate("() => window.DalewoodScreen.dark()"))
+                page.touchscreen.tap(680, 400)
+                page.wait_for_function("() => location.hash === '#home'", timeout=3000)
+                self.assertFalse(page.evaluate("() => document.getElementById('powerblank').classList.contains('on')"))
+                self.assertFalse(page.evaluate("() => document.getElementById('panel').classList.contains('open')"))
+                self.assertFalse(page.evaluate("() => window.DalewoodScreen.dark()"))
+                page.wait_for_function("() => window.__weather > 0", timeout=3000)
+
+                page.evaluate(
+                    """() => {
+                        window.Dalewood.config.display.screenOffMinutes = 30;
+                        window.DalewoodScreen.setMinute(100);
+                        window.DalewoodScreen.arm();
+                    }"""
+                )
+                page.wait_for_function("() => location.hash === '#screensaver'", timeout=3000)
+                page.mouse.move(20, 20)
+                page.mouse.move(500, 300)
+                page.wait_for_function("() => location.hash === '#home'", timeout=3000)
+                self.assertFalse(page.evaluate("() => window.DalewoodScreen.dark()"))
+
+                for route in ("cameras", "eufy"):
+                    page.goto(f"http://127.0.0.1:{self.port}/?demo=1#{route}", wait_until="domcontentloaded")
+                    page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                    page.evaluate(
+                        """() => {
+                            window.DalewoodScreen.setMinute(80);
+                            window.DalewoodScreen.arm();
+                        }"""
+                    )
+                    page.wait_for_timeout(700)
+                    self.assertIn(route, page.evaluate("() => location.hash"))
+                    self.assertFalse(page.evaluate("() => document.getElementById('powerblank').classList.contains('on')"))
+
+                page.goto(url, wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                page.evaluate("() => { location.hash = 'settings'; }")
+                page.wait_for_selector("[name=keep-cameras]")
+                self.assertTrue(page.locator("[name=keep-cameras]").is_checked())
+                self.assertTrue(page.locator("[name=keep-eufy]").is_checked())
+                self.assertFalse(page.locator("[name=keep-home]").is_checked())
+                self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
+                self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
+                self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
+            finally:
+                browser.close()
+
     def _handle_point(self, page):
         box = page.locator("#handle").bounding_box()
         self.assertIsNotNone(box, "the menu tab has no box")

@@ -14,7 +14,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-from dashboard import birds, discover, photos, weather
+from dashboard import birds, discover, hostops, photos, weather
 from dashboard.cli import main as cli_main
 from dashboard.configstore import Store, default_config
 from dashboard.server import Handler
@@ -240,6 +240,23 @@ class ServerTests(unittest.TestCase):
         self.assertIn(b"Dalewood Farm", page)
         status, birds_body = self.get("/api/birds?demo=1")
         self.assertEqual(json.loads(birds_body)["birds"][0]["name"], "Robin")
+        server_mod._store.save({"display": {"screensaverMinutes": 0, "screenOffMinutes": 0, "keepAwake": {"cameras": False, "home": True}}})
+        nav = json.loads(self.get("/api/nav")[1])
+        self.assertEqual(nav["screensaverMinutes"], 0)
+        self.assertEqual(nav["screenOffMinutes"], 0)
+        self.assertFalse(nav["keepAwake"]["cameras"])
+        self.assertTrue(nav["keepAwake"]["eufy"])
+        self.assertTrue(nav["keepAwake"]["home"])
+        blank = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/system/blank", data=b"{}", method="POST")
+        with urllib.request.urlopen(blank, timeout=5) as res:
+            blanked = json.loads(res.read())
+        self.assertTrue(blanked["ok"])
+        self.assertFalse(blanked["backlight"])
+        self.assertTrue(server_mod._screen["idle_off"])
+        wake = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/system/wake", data=b"{}", method="POST")
+        with urllib.request.urlopen(wake, timeout=5) as res:
+            self.assertEqual(res.status, 200)
+        self.assertFalse(server_mod._screen["idle_off"])
 
 
 class BirdyAndGatewayTests(unittest.TestCase):
@@ -337,6 +354,33 @@ class BirdyAndGatewayTests(unittest.TestCase):
                 discover.find_gateway = original
                 os.environ.pop("DALEWOOD_DISCOVER_NOW", None)
             self.assertEqual(called, [])
+
+    def test_screen_timeout_defaults(self):
+        display = default_config()["display"]
+        self.assertEqual(display["screensaverMinutes"], 2)
+        self.assertEqual(display["screenOffMinutes"], 10)
+        self.assertTrue(display["keepAwake"]["cameras"])
+        self.assertTrue(display["keepAwake"]["eufy"])
+        self.assertNotIn("home", display["keepAwake"])
+        self.assertEqual(server_mod.idle_settings({})["screenOffMinutes"], 10)
+        self.assertEqual(server_mod.idle_settings({"screensaverMinutes": 0})["screensaverMinutes"], 0)
+        self.assertEqual(hostops.clamp_brightness(0), 5)
+        self.assertEqual(hostops.clamp_brightness(0, allow_off=True), 0)
+        self.assertEqual(hostops.clamp_brightness(140, allow_off=True), 100)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text('{"display": {"screensaverMinutes": 5, "brightness": 70}}\n', encoding="utf-8")
+            loaded = Store(path).snapshot()
+            self.assertEqual(loaded["display"]["screensaverMinutes"], 5)
+            self.assertEqual(loaded["display"]["screenOffMinutes"], 10)
+            self.assertTrue(loaded["display"]["keepAwake"]["cameras"])
+            self.assertTrue(loaded["display"]["keepAwake"]["eufy"])
+        js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
+        html = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("powerblank", html)
+        self.assertIn("swallowUntil", js)
+        self.assertIn("keep-cameras", js)
+        self.assertIn("state.screenOff", js)
 
     def test_screensaver_pictures_are_shrunk(self):
         from dashboard import images

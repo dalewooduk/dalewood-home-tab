@@ -16,6 +16,8 @@ img{display:block;max-width:100%}
   font-family:Inter,sans-serif;-webkit-font-smoothing:antialiased;user-select:none}
 .bgphoto{position:absolute;inset:0;background:url(/assets/moor.jpg) center/cover;opacity:.16;filter:saturate(.6) blur(2px);pointer-events:none}
 #view,#saver{position:absolute;inset:0}
+#powerblank{position:fixed;inset:0;z-index:10000;background:#000;display:none}
+#powerblank.on{display:block}
 #view{overflow:hidden}
 #view.scroll{overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
 #view.scroll .page{position:relative;inset:auto;height:auto;min-height:100%}

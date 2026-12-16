@@ -34,7 +34,7 @@ _pending_lock = threading.Lock()
 _history_path: Path
 _photo_cache: Path
 _frame_cache: dict[str, tuple[float, dict]] = {}
-_screen = {"forced_off": False, "woken": False, "saved": 80}
+_screen = {"forced_off": False, "idle_off": False, "woken": False, "saved": 80}
 _preview_lock = threading.Lock()
 _previews: dict[str, dict] = {}
 PREVIEW_MAX_AGE = 60
@@ -128,6 +128,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/system/brightness": self._brightness,
                 "/api/system/wifi": self._wifi,
                 "/api/system/wake": self._wake,
+                "/api/system/blank": self._blank,
                 "/api/system/update": self._update,
                 "/api/bluetooth": self._bluetooth,
                 "/api/bluetooth/scan": self._bluetooth_scan,
@@ -224,6 +225,7 @@ class Handler(BaseHTTPRequestHandler):
         cfg = _store.snapshot()
         base = "http://127.0.0.1:8090"
         display = cfg.get("display") or {}
+        idle = idle_settings(display)
         self._send(
             200,
             {
@@ -237,7 +239,9 @@ class Handler(BaseHTTPRequestHandler):
                 "screensaver": base + "/#screensaver",
                 "eufy": cfg.get("eufy", {}).get("url") or "https://mysecurity.eufylife.com",
                 "birdUrl": cfg.get("birdnet", {}).get("url") or "",
-                "screensaverMinutes": int(display.get("screensaverMinutes") or 5),
+                "screensaverMinutes": idle["screensaverMinutes"],
+                "screenOffMinutes": idle["screenOffMinutes"],
+                "keepAwake": idle["keepAwake"],
                 "cursorHideSeconds": int(display.get("cursorHideSeconds") or 4),
             },
             cors=True,
@@ -495,6 +499,10 @@ class Handler(BaseHTTPRequestHandler):
     def _wake(self, query: dict) -> None:
         _wake_screen()
         self._send(200, {"ok": True})
+
+    def _blank(self, query: dict) -> None:
+        worked = _blank_screen()
+        self._send(200, {"ok": True, "backlight": worked})
 
     def _update(self, query: dict) -> None:
         try:
@@ -932,6 +940,30 @@ def _in_off_window(now: datetime, start: str, end: str) -> bool:
     return current >= begin or current < finish
 
 
+def idle_settings(display: dict | None) -> dict:
+    """Screensaver and screen-off waits. Zero means never. A missing value uses the default."""
+    display = display or {}
+
+    def num(key: str, default: int) -> int:
+        if key not in display or display.get(key) in (None, ""):
+            return default
+        try:
+            return max(0, int(display.get(key)))
+        except (TypeError, ValueError):
+            return default
+
+    keep = {"cameras": True, "eufy": True}
+    incoming = display.get("keepAwake")
+    if isinstance(incoming, dict):
+        for key, value in incoming.items():
+            keep[str(key)] = bool(value)
+    return {
+        "screensaverMinutes": num("screensaverMinutes", 2),
+        "screenOffMinutes": num("screenOffMinutes", 10),
+        "keepAwake": keep,
+    }
+
+
 def _schedule_loop() -> None:
     while True:
         time.sleep(30)
@@ -939,11 +971,12 @@ def _schedule_loop() -> None:
             cfg = _store.snapshot()
             display = cfg.get("display") or {}
             if not display.get("screenOffEnabled"):
-                if _screen["forced_off"]:
-                    _wake_screen()
+                if _screen["forced_off"] and not _screen["idle_off"]:
+                    _restore_brightness()
+                _screen["forced_off"] = False
                 continue
             off = _in_off_window(datetime.now(), str(display.get("screenOffFrom") or ""), str(display.get("screenOffUntil") or ""))
-            if off and not _screen["woken"] and not _screen["forced_off"]:
+            if off and not _screen["woken"] and not _screen["forced_off"] and not _screen["idle_off"]:
                 _screen["saved"] = int(display.get("brightness") or 80)
                 try:
                     hostops.brightness_set(5)
@@ -951,26 +984,43 @@ def _schedule_loop() -> None:
                 except Exception:
                     pass
             elif not off:
-                if _screen["forced_off"]:
-                    try:
-                        hostops.brightness_set(int(_screen["saved"]))
-                    except Exception:
-                        pass
+                if _screen["forced_off"] and not _screen["idle_off"]:
+                    _restore_brightness()
                 _screen["forced_off"] = False
                 _screen["woken"] = False
         except Exception:
             continue
 
 
-def _wake_screen() -> None:
-    if not _screen["forced_off"]:
-        return
+def _restore_brightness() -> None:
+    hostops.brightness_set(int(_screen["saved"] or 80))
+
+
+def _blank_screen() -> bool:
+    if not _screen["idle_off"]:
+        try:
+            cfg = _store.snapshot()
+            _screen["saved"] = int((cfg.get("display") or {}).get("brightness") or _screen["saved"] or 80)
+        except Exception:
+            pass
+    _screen["idle_off"] = True
     try:
-        hostops.brightness_set(int(_screen["saved"] or 80))
+        hostops.brightness_set(0, allow_off=True)
+        return True
     except Exception:
+        return False
+
+
+def _wake_screen() -> None:
+    if not _screen["idle_off"] and not _screen["forced_off"]:
         return
+    _screen["idle_off"] = False
     _screen["forced_off"] = False
     _screen["woken"] = True
+    try:
+        _restore_brightness()
+    except Exception:
+        return
 
 
 def _can_frame(url: str) -> dict:

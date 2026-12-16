@@ -12,7 +12,9 @@
     bluetooth: HOME + "#bluetooth",
     screensaver: HOME + "#screensaver",
     eufy: "https://mysecurity.eufylife.com",
-    screensaverMinutes: 5,
+    screensaverMinutes: 2,
+    screenOffMinutes: 10,
+    keepAwake: { cameras: true, eufy: true },
     cursorHideSeconds: 4,
   };
 
@@ -31,17 +33,73 @@
     armCursor();
     if (window.top !== window) {
       try { window.top.postMessage({ type: "dalewood-activity" }, "*"); } catch (err) { /* ignore */ }
+    } else if (blanked) {
+      wakeHere(event);
     } else {
       armIdle();
     }
   }
 
   let idleTimer = 0;
+  let offTimer = 0;
+  let blanked = false;
+  let swallowUntil = 0;
+  const cover = document.createElement("div");
+  cover.style.cssText = "position:fixed;inset:0;background:#000;z-index:2147483646;display:none";
+  function eufyStaysOn() {
+    const map = nav.keepAwake || {};
+    if (Object.prototype.hasOwnProperty.call(map, "eufy")) return !!map.eufy;
+    return true;
+  }
+  function blankHere() {
+    if (eufyStaysOn()) return;
+    blanked = true;
+    cover.style.display = "block";
+    if (!cover.parentNode) document.documentElement.appendChild(cover);
+    fetch(HOME + "api/system/blank", { method: "POST" }).catch(() => {});
+  }
+  function wakeHere(event) {
+    if (Date.now() < swallowUntil) {
+      if (event) { event.preventDefault(); event.stopPropagation(); }
+    }
+    if (!blanked) return;
+    if (event) { event.preventDefault(); event.stopPropagation(); }
+    swallowUntil = Date.now() + 700;
+    blanked = false;
+    cover.style.display = "none";
+    fetch(HOME + "api/system/wake", { method: "POST" }).catch(() => {});
+    armIdle();
+  }
+  cover.addEventListener("pointerdown", wakeHere, true);
+  cover.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "touch") return;
+    if (!event.movementX && !event.movementY) return;
+    wakeHere(event);
+  }, true);
+  cover.addEventListener("click", wakeHere, true);
+  document.addEventListener("click", (event) => {
+    if (Date.now() < swallowUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
   function armIdle() {
     clearTimeout(idleTimer);
-    const minutes = Number(nav.screensaverMinutes || 5);
-    if (!minutes) return;
-    idleTimer = setTimeout(() => { window.location.href = nav.screensaver; }, minutes * 60 * 1000);
+    clearTimeout(offTimer);
+    if (eufyStaysOn() || blanked) return;
+    const saver = Number(nav.screensaverMinutes);
+    const off = Number(nav.screenOffMinutes);
+    const saverMin = Number.isFinite(saver) ? saver : 2;
+    const offMin = Number.isFinite(off) ? off : 10;
+    const offAt = offMin > 0 ? Date.now() + offMin * 60 * 1000 : 0;
+    if (saverMin > 0) {
+      idleTimer = setTimeout(() => {
+        const back = encodeURIComponent(location.href);
+        const extra = offAt ? "&offat=" + offAt : "";
+        window.location.href = HOME + "?back=" + back + extra + "#screensaver";
+      }, saverMin * 60 * 1000);
+    }
+    if (offMin > 0) offTimer = setTimeout(blankHere, offMin * 60 * 1000);
   }
 
   document.addEventListener("pointermove", report, true);
