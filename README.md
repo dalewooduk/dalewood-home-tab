@@ -94,8 +94,13 @@ Two different things are going on, and only one of them needs a code from you.
    `http://127.0.0.1:8090/api/spotify/callback`
 
 4. Copy the **Client ID**.
-5. On the Pi, open **Settings**, paste the Client ID, tap **Save**, then **Sign in to Spotify**.
-6. Log in with your Spotify account in the window that opens. You only do this once.
+5. On the Pi, open **Settings**, paste the Client ID, tap **Save**, then **Sign in to Spotify**. From the Terminal, the same Client ID is:
+
+```bash
+dalewood-home-tab set spotify --client-id YOUR_CLIENT_ID
+```
+
+6. Log in with your Spotify account in the window that opens. You only do this once. The SSH line does not sign you in by itself.
 
 If the sound should come out of a Bluetooth speaker, open **Settings**, then **Bluetooth speaker**. Put the speaker in pairing mode, tap **Look for speakers**, then **Use**. A USB speaker needs no pairing: plug it in and choose it as the Pi’s sound output if the Pi does not do that itself.
 
@@ -108,7 +113,13 @@ Easiest way, with Google Drive:
 1. Put the photos in a folder on Google Drive.
 2. Share that folder as **Anyone with the link** can view.
 3. Copy the link.
-4. On the Pi, open **Settings** and paste it into **Google Drive folder link**. Tap **Save**.
+4. On the Pi, open **Settings** and paste it into **Google Drive folder link**. Tap **Save**. From the Terminal:
+
+```bash
+dalewood-home-tab set photos --drive-url "https://drive.google.com/drive/folders/FOLDER_ID?usp=sharing"
+```
+
+A bare folder id works too: `dalewood-home-tab set photos --drive-url FOLDER_ID`. The dashboard restarts and the slideshow uses that folder. Other settings are left as they are.
 
 You do not need a Google API key for that. If the folder later shows no pictures, you can add a key from Google Cloud (APIs & Services → Credentials → Create API key, and turn on the Google Drive API). Paste that key in the box underneath. Most people will not need it.
 
@@ -213,6 +224,7 @@ The full-screen window is not one of those two services. Its notes are in `/tmp/
 | The screen is black after a reboot | Wait a minute. Then press a key or move the mouse. If it stays black, power the Pi off and on. |
 | Touch does nothing and SSH is slow | The Pi has run out of memory. Follow **If the Pi is too slow to use** above. |
 | The menu will not open | Click the white bar at the left edge, or move the mouse onto it. It is not a swipe. |
+| Settings will not scroll | Drag a finger up the page. Arrows on the right also move the page. If they are missing, run `dalewood-home-tab update`. |
 | The pointer has vanished | Move the mouse. It is meant to hide when it sits still. |
 | Weather says it is not set up | Settings → the three Ecowitt keys, or the gateway IP. Tap Save. |
 | A camera is black | Check the password, that the camera is on, and that its picture format is H.264. |
