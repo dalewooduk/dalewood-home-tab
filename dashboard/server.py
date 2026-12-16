@@ -20,7 +20,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, birds, demo, hostops, photos, spotify_api, weather
+from . import __version__, birds, demo, discover, hostops, photos, spotify_api, weather
 from .configstore import Store, config_path_from_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +35,10 @@ _history_path: Path
 _photo_cache: Path
 _frame_cache: dict[str, tuple[float, dict]] = {}
 _screen = {"forced_off": False, "woken": False, "saved": 80}
+_preview_lock = threading.Lock()
+_previews: dict[str, dict] = {}
+PREVIEW_MAX_AGE = 45
+_bird_cache: dict = {"at": 0.0, "payload": None}
 
 
 def main() -> None:
@@ -93,6 +97,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path.startswith("/media/local/"):
                 self._local_photo(urllib.parse.unquote(path[len("/media/local/") :]))
+                return
+            if path.startswith("/api/cameras/preview/"):
+                self._camera_preview(urllib.parse.unquote(path[len("/api/cameras/preview/") :].split("?")[0]), query)
                 return
             if path.startswith(("/assets/", "/fonts/", "/demo/")) or path in ("/app.css", "/app.js", "/favicon.svg"):
                 self._static(path)
@@ -257,10 +264,38 @@ class Handler(BaseHTTPRequestHandler):
         if self._demo(query):
             self._send(200, demo.birds())
             return
+        now = time.time()
+        cached = _bird_cache.get("payload")
+        if cached and now - float(_bird_cache.get("at") or 0) < 15:
+            self._send(200, cached)
+            return
         cfg = _store.snapshot()
         url = (cfg.get("birdnet") or {}).get("url") or ""
         found, today, error = birds.fetch_recent(url)
-        self._send(200, {"ok": bool(found), "birds": found, "today": today, "error": error})
+        payload = {"ok": bool(found), "birds": found, "today": today, "error": error}
+        _bird_cache["at"] = now
+        _bird_cache["payload"] = payload
+        self._send(200, payload)
+
+    def _camera_preview(self, cam_id: str, query: dict) -> None:
+        """A still from the lighter sub stream. Refreshed about once a minute."""
+        if not cam_id or "/" in cam_id or ".." in cam_id:
+            self._send(404, {"error": "That camera is not in the list."})
+            return
+        force = (query.get("fresh") or ["0"])[0] == "1"
+        shot = _preview_still(cam_id, force=force)
+        if not shot.get("ok") or not shot.get("bytes"):
+            self._send(502, {"error": "Camera offline", "offline": True})
+            return
+        data = shot["bytes"]
+        stamp = time.strftime("%H:%M", time.localtime(shot["at"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Updated", stamp)
+        self.end_headers()
+        self.wfile.write(data)
 
     def _spotify_now(self, query: dict) -> None:
         if self._demo(query):
@@ -621,6 +656,34 @@ def _spotify_access() -> str:
     return token.get("access_token") or ""
 
 
+def _preview_still(cam_id: str, force: bool = False) -> dict:
+    now = time.time()
+    with _preview_lock:
+        cached = _previews.get(cam_id)
+        if cached and cached.get("ok") and not force and now - cached["at"] < PREVIEW_MAX_AGE:
+            return cached
+    url = CAMERA_ORIGIN.rstrip("/") + "/api/cameras/" + urllib.parse.quote(cam_id) + "/snapshot?profile=sub"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "DalewoodHomeTab/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as res:
+            data = res.read()
+            ctype = res.headers.get("Content-Type", "")
+        if data[:2] == b"\xff\xd8" or "image" in ctype:
+            shot = {"bytes": data, "at": now, "ok": True}
+            with _preview_lock:
+                _previews[cam_id] = shot
+            return shot
+    except Exception:
+        pass
+    with _preview_lock:
+        previous = _previews.get(cam_id)
+        if previous and previous.get("bytes"):
+            return previous
+        shot = {"bytes": b"", "at": now, "ok": False}
+        _previews[cam_id] = shot
+        return shot
+
+
 def _load_weather(cfg: dict) -> dict:
     eco = cfg.get("ecowitt") or {}
     place = cfg.get("placeDetail") or "Cropton"
@@ -628,29 +691,49 @@ def _load_weather(cfg: dict) -> dict:
     station = None
     history = _read_history()
     error = ""
+    gateway = (eco.get("gatewayIp") or "").strip()
+    # The gateway on the Wi-Fi needs no keys. Cloud is the fallback.
+    if not gateway or not discover.probe_gateway(gateway, 1.2):
+        found = discover.find_gateway(eco.get("mac") or "", gateway)
+        if found:
+            gateway = found
+            if found != (eco.get("gatewayIp") or ""):
+                try:
+                    _store.save({"ecowitt": {"gatewayIp": found}})
+                except Exception:
+                    pass
+        else:
+            gateway = ""
+    if gateway:
+        try:
+            station = weather.fetch_gateway(gateway)
+        except Exception as exc:  # noqa: BLE001
+            error = _plain(exc)
     cloud_ready = all((eco.get("applicationKey"), eco.get("apiKey"), eco.get("mac")))
-    if cloud_ready:
+    if station is None and cloud_ready:
         try:
             station = weather.fetch_cloud(eco["applicationKey"], eco["apiKey"], eco["mac"])
+            error = ""
             try:
                 history = weather.fetch_cloud_history(eco["applicationKey"], eco["apiKey"], eco["mac"], tz_name) or history
             except Exception:
                 pass
         except Exception as exc:  # noqa: BLE001
             error = _plain(exc)
-    if station is None and eco.get("gatewayIp"):
-        try:
-            station = weather.fetch_gateway(eco["gatewayIp"])
-            error = ""
-        except Exception as exc:  # noqa: BLE001
-            error = error or _plain(exc)
     forecast = None
     try:
         forecast = weather.fetch_forecast(float(cfg.get("latitude") or 54.283), float(cfg.get("longitude") or -0.85), tz_name)
     except Exception:
         forecast = None
-    if station is None and not cloud_ready and not eco.get("gatewayIp"):
-        error = "Add your Ecowitt keys, or the gateway IP, in Settings."
+    if station is None and not cloud_ready and not gateway:
+        if eco.get("apiKey") and eco.get("mac") and not eco.get("applicationKey"):
+            error = (
+                "The Ecowitt website also needs the Application Key. "
+                "On ecowitt.net open your profile, then Private Center, and copy it. "
+                "If the gateway box is on this Wi-Fi it is used on its own, with no keys."
+            )
+        else:
+            error = "Add the Ecowitt API key and the station MAC, or wait while the gateway is looked for on the Wi-Fi."
     return weather.assemble(station, forecast, history, place, error)
 
 

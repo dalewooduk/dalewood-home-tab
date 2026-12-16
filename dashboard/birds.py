@@ -14,13 +14,14 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 
+# Birdy (ideabake/birdy-pi) serves today's detections, newest first, at
+# GET /api/detections/today on port 3001. The other paths are older BirdNET apps.
 _PATHS = (
-    "/api/detections?limit=8",
-    "/api/v2/detections?numResults=8",
+    "/api/detections/today",
+    "/api/v2/detections/recent?limit=12",
+    "/api/v2/detections?numResults=12",
+    "/api/detections?limit=12",
     "/api/recent",
-    "/api/v1/detections?limit=8",
-    "/api/birds?limit=8",
-    "/birds.json",
 )
 
 
@@ -122,9 +123,13 @@ def parse_detections(payload) -> tuple[list[dict], int | None]:
         name = _name(item).strip()
         if not name:
             continue
+        sci = item.get("scientificName") or item.get("sci_name") or item.get("Sci_Name") or ""
+        if not isinstance(sci, str):
+            sci = ""
         birds.append(
             {
                 "name": name,
+                "scientificName": sci.strip(),
                 "confidence": _confidence(item),
                 "time": _when(item),
                 "place": _place(item),
@@ -158,9 +163,14 @@ def candidate_urls(base: str) -> list[str]:
     return urls
 
 
-def fetch_recent(base: str, timeout: float = 1.5) -> tuple[list[dict], int | None, str]:
+def fetch_recent(base: str, timeout: float = 4) -> tuple[list[dict], int | None, str]:
     last_error = ""
-    for url in candidate_urls(base)[:3]:
+    origin = ""
+    raw = (base or "").strip()
+    if raw:
+        parts = urllib.parse.urlsplit(raw if "://" in raw else "http://" + raw)
+        origin = urllib.parse.urlunsplit((parts.scheme or "http", parts.netloc, "", "", "")).rstrip("/")
+    for url in candidate_urls(base)[:4]:
         req = urllib.request.Request(url, headers={"User-Agent": "DalewoodHomeTab/1.0", "Accept": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as res:
@@ -171,6 +181,10 @@ def fetch_recent(base: str, timeout: float = 1.5) -> tuple[list[dict], int | Non
             payload = json.loads(body.decode("utf-8", "replace"))
             birds, today = parse_any(payload)
             if birds:
+                for bird in birds:
+                    sci = bird.get("scientificName") or ""
+                    if origin and sci and not bird.get("image"):
+                        bird["image"] = origin + "/api/images/" + urllib.parse.quote(sci)
                 return birds, today, ""
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
             last_error = str(exc)

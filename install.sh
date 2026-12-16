@@ -189,9 +189,23 @@ for group in bluetooth netdev video audio render input; do
 done
 
 say "Saving a place for your settings"
-sudo -u "$TARGET_USER" mkdir -p "$TARGET_HOME/.config/dalewood-home-tab" "$TARGET_HOME/Pictures/Dalewood" "$TARGET_HOME/.config/labwc" "$TARGET_HOME/.config/autostart"
+# The settings file and the browser profile are never replaced by this installer.
+# Re-running it, or dalewood-home-tab update, leaves logins where they are.
+sudo -u "$TARGET_USER" mkdir -p \
+  "$TARGET_HOME/.config/dalewood-home-tab" \
+  "$TARGET_HOME/.config/dalewood-home-tab/chromium" \
+  "$TARGET_HOME/Pictures/Dalewood" \
+  "$TARGET_HOME/.config/labwc" \
+  "$TARGET_HOME/.config/autostart"
 chmod 700 "$TARGET_HOME/.config/dalewood-home-tab"
 chown -R "$TARGET_USER:$TARGET_USER" "$TARGET_HOME/.config/dalewood-home-tab" "$TARGET_HOME/Pictures/Dalewood"
+if [ -f "$TARGET_HOME/.config/dalewood-home-tab/config.json" ]; then
+  echo "Your settings are already on this Pi. They have been left as they are."
+  chmod 600 "$TARGET_HOME/.config/dalewood-home-tab/config.json" || true
+else
+  echo "Settings will be saved on this Pi the first time you fill them in."
+fi
+install -m 755 "$DEST/bin/dalewood-home-tab" /usr/local/bin/dalewood-home-tab
 
 say "Starting the dashboard each time the Pi turns on"
 sed -e "s|@USER@|${TARGET_USER}|g" -e "s|@HOME@|${TARGET_HOME}|g" "$DEST/systemd/dalewood-home-tab.service" > /etc/systemd/system/dalewood-home-tab.service
@@ -234,7 +248,9 @@ echo "  4. The white bar on the left is the menu. Click it, or rest the mouse th
 echo "     The pointer hides after a few seconds and comes back when the mouse moves."
 echo ""
 echo "Your passwords stay on this Pi. They are not sent to GitHub."
-echo "To update later, open Settings and tap Update."
+echo "An update keeps those settings and the Eufy, Spotify and Google logins."
+echo "To update later, type:  dalewood-home-tab update"
+echo "Or run this installer again. Either way your settings stay put."
 echo "To remove it:  bash /opt/dalewood-home-tab/uninstall.sh"
 echo ""
 echo "A short guide is in the README on the project page, and at"

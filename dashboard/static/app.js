@@ -118,11 +118,18 @@
     return ROUTES.includes(hash) ? hash : "home";
   }
 
+  const PREVIEW_MS = 45000;
+  const BIRD_MS = 20000;
+
   function fit() {
+    // zoom, not transform: a scaled stage blocks touch scrolling in Chromium.
     const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1200);
-    stage.style.transform = "scale(" + scale + ")";
-    stage.style.left = ((window.innerWidth - 1920 * scale) / 2) + "px";
-    stage.style.top = ((window.innerHeight - 1200 * scale) / 2) + "px";
+    stage.style.zoom = String(scale);
+    stage.style.transform = "none";
+    const width = 1920 * scale;
+    const height = 1200 * scale;
+    stage.style.left = Math.max(0, (window.innerWidth - width) / 2) + "px";
+    stage.style.top = Math.max(0, (window.innerHeight - height) / 2) + "px";
   }
 
   let hideTimer = 0;
@@ -142,8 +149,8 @@
   }
 
   function noteActivity(event) {
+    if (event && event.pointerType === "touch" && event.type === "pointermove") return;
     if (event && event.type === "pointermove") {
-      if (event.pointerType === "touch") return;
       if (!event.movementX && !event.movementY && event.pointerType === "mouse") return;
       armCursor();
     }
@@ -264,9 +271,50 @@
     return state.cameras[state.camIndex] || state.cameras[0] || null;
   }
 
+  function clockStamp() {
+    if (state.demo) return "15:04";
+    const zone = (state.config && state.config.timezone) || "Europe/London";
+    return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }).format(new Date());
+  }
+
+  function camStill(cam, index) {
+    if (state.demo || !cam || !cam.id) return state.demo ? CAM_IMG[index % CAM_IMG.length] : "";
+    const gen = state.previewGen || 0;
+    const fresh = state.previewFresh ? "&fresh=1" : "";
+    return "/api/cameras/preview/" + encodeURIComponent(cam.id) + "?v=" + gen + fresh;
+  }
+
   function camPicture(cam, index, profile) {
-    if (state.demo || !cam || !cam.id) return CAM_IMG[index % CAM_IMG.length];
-    return "/cam/api/cameras/" + encodeURIComponent(cam.id) + "/snapshot?profile=" + profile + "&t=" + Math.floor(Date.now() / 8000);
+    if (state.demo || !cam || !cam.id) return state.demo ? CAM_IMG[index % CAM_IMG.length] : "";
+    return "/cam/api/cameras/" + encodeURIComponent(cam.id) + "/snapshot?profile=" + profile + "&t=" + Math.floor((state.previewGen || Date.now()) / 15000);
+  }
+
+  function birdPhoto(bird) {
+    if (state.demo && bird.image) return img(bird.image, "/assets/robin.jpg", bird.name);
+    if (!bird.image) return `<span class="birdmark">${esc((bird.name || "?").slice(0, 1))}</span>`;
+    return `<img src="${esc(bird.image)}" alt="${esc(bird.name || "")}" onerror="this.style.display='none'">`;
+  }
+
+  function homeCam(cam, index, big) {
+    const item = cam || { name: index === 0 ? "Yard" : index === 1 ? "Lower Barn" : "Cattle Shed" };
+    const src = camStill(item, index);
+    const real = !state.demo && item.id;
+    const picture = src
+      ? `<img src="${esc(src)}" alt="${esc(item.name || "")}" data-preview="${esc(item.id || "")}" data-fallback="" onerror="this.closest('.feed').classList.add('offline')">`
+      : "";
+    const body = `${picture}<div class="shade"></div><div class="off">Camera offline</div><div class="when">updated <span class="stamp">${esc(clockStamp())}</span></div><div class="live"><b></b>LIVE</div><div class="lbl">${esc(item.name || "Camera")}</div>`;
+    if (big) {
+      return `<div class="feed big ${real && !src ? "offline" : ""}">${body}
+        <button class="hit" type="button" data-go="cameras" data-cam="${index}" aria-label="Open ${esc(item.name || "camera")}"></button>
+        <div class="ptzmini">
+          <span></span><button type="button" data-ptz="0,1,0" aria-label="Tilt up">${icon("up", 26)}</button><span></span>
+          <button type="button" data-ptz="-1,0,0" aria-label="Pan left">${icon("left", 26)}</button>
+          <button type="button" data-go="cameras" aria-label="Open cameras">${icon("camera", 22)}</button>
+          <button type="button" data-ptz="1,0,0" aria-label="Pan right">${icon("right", 26)}</button>
+          <span></span><button type="button" data-ptz="0,-1,0" aria-label="Tilt down">${icon("down", 26)}</button><span></span>
+        </div></div>`;
+    }
+    return `<button class="feed ${real && !src ? "offline" : ""}" type="button" data-go="cameras" data-cam="${index}">${body}</button>`;
   }
 
   function stopPlayers() {
@@ -317,18 +365,11 @@
         <section class="glass cams">
           <div class="ch">${icon("camera", 28)} Cameras <span class="src">Hikvision PTZ · ${esc((cams[state.camIndex] || cams[0] || {}).name || "")} selected</span></div>
           <div class="cg">
-            <div class="feed big">${img(camPicture(cams[0], 0, "sub"), CAM_IMG[0], cams[0].name)}<div class="shade"></div><div class="live"><b></b>LIVE</div><div class="lbl">${esc(cams[0].name || "Yard")}</div>
-              <button class="hit" type="button" data-go="cameras" data-cam="0" aria-label="Open ${esc(cams[0].name || "Yard")}"></button>
-              <div class="ptzmini">
-                <span></span><button type="button" data-ptz="0,1,0" aria-label="Tilt up">${icon("up", 26)}</button><span></span>
-                <button type="button" data-ptz="-1,0,0" aria-label="Pan left">${icon("left", 26)}</button>
-                <button type="button" data-go="cameras" aria-label="Open cameras">${icon("camera", 22)}</button>
-                <button type="button" data-ptz="1,0,0" aria-label="Pan right">${icon("right", 26)}</button>
-                <span></span><button type="button" data-ptz="0,-1,0" aria-label="Tilt down">${icon("down", 26)}</button><span></span>
-              </div></div>
-            ${smallCam(cams[1], 1)}
-            ${smallCam(cams[2], 2)}
+            ${homeCam(cams[0], 0, true)}
+            ${homeCam(cams[1], 1, false)}
+            ${homeCam(cams[2], 2, false)}
           </div>
+          ${state.previewFresh = false, ""}
         </section>
         <div class="side">
           <section class="glass spot">
@@ -345,23 +386,19 @@
           </section>
           <section class="glass bird">
             <div class="ch">${icon("bird", 28)} BirdNET <span class="src">Latest</span></div>
-            ${latest ? `<button class="hero" type="button" data-go="birds">${img(latest.image || "/assets/robin.jpg", "/assets/robin.jpg", latest.name)}<div class="shade"></div>${latest.confidence != null ? `<div class="c">${latest.confidence}%</div>` : ""}<div class="t"><div class="n">${esc(latest.name)}</div><div class="s">${esc(latest.time)} ${latest.place ? "· " + esc(latest.place) : ""}</div></div></button>` : `<p class="empty">${esc((state.birds && state.birds.error) || "No birds yet today. The list appears when BirdNET hears one.")}</p>`}
-            <div class="bl">${birds.slice(1, 4).map((bird) => `<button class="r" type="button" data-go="birds">${img(bird.image || "/assets/robin.jpg", "/assets/bluetit.jpg", bird.name)} ${esc(bird.name)}<span class="tm">${esc(bird.time)}</span></button>`).join("")}</div>
+            ${latest ? `<button class="hero" type="button" data-go="birds">${birdPhoto(latest)}<div class="shade"></div>${latest.confidence != null ? `<div class="c">${latest.confidence}%</div>` : ""}<div class="t"><div class="n">${esc(latest.name)}</div><div class="s">${esc([latest.time, latest.confidence != null ? latest.confidence + "%" : ""].filter(Boolean).join(" · "))}</div></div></button>` : `<p class="empty">${esc((state.birds && state.birds.error) || "Waiting for the latest bird from Birdy.")}</p>`}
+            <div class="bl">${birds.slice(1, 4).map((bird) => `<button class="r" type="button" data-go="birds">${birdPhoto(bird)} ${esc(bird.name)}<span class="tm">${esc(bird.time)}${bird.confidence != null ? " · " + bird.confidence + "%" : ""}</span></button>`).join("")}</div>
           </section>
         </div>
         <section class="glass bottom">
           <div class="ch">${icon("shield", 28)} Eufy · recent motion <span class="src">SoloCam S340 · HomeBase</span></div>
-          <div class="evs">${events.map((ev) => `<button class="ev" type="button" data-go="eufy">${img(ev.image, "/assets/drive.jpg", ev.name)}<div><div class="n">${esc(ev.name)}</div><div class="s">${esc(ev.detail)}</div></div></button>`).join("") || '<p class="empty">Open Eufy to see who came up the drive.</p>'}</div>
+          <div class="evs">${events.map((ev) => `<button class="ev" type="button" data-go="eufy">${ev.image ? img(ev.image, "", ev.name) : ""}<div><div class="n">${esc(ev.name)}</div><div class="s">${esc(ev.detail)}</div></div></button>`).join("") || '<p class="empty">Open Eufy to see the latest picture. Eufy does not share those pictures without signing in.</p>'}</div>
         </section>
       </div></div>`;
   }
 
   function statMini(name, label, value) {
     return `<div class="ws">${icon(name, 28)}<div><div class="k">${esc(label)}</div><div class="v">${value}</div></div></div>`;
-  }
-  function smallCam(cam, index) {
-    const item = cam || { name: index === 1 ? "Lower Barn" : "Cattle Shed" };
-    return `<button class="feed" type="button" data-go="cameras" data-cam="${index}">${img(camPicture(item, index, "sub"), CAM_IMG[index], item.name)}<div class="shade"></div><div class="live"><b></b>LIVE</div><div class="lbl">${esc(item.name)}</div></button>`;
   }
   function progressBar(spot) {
     const width = Math.max(0, Math.min(100, (spot.progress || 0) * 100));
@@ -377,8 +414,7 @@
       ];
     }
     const names = String((state.config && state.config.eufy && state.config.eufy.names) || "").split(/\n+/).map((s) => s.trim()).filter(Boolean);
-    const images = ["/assets/drive.jpg", "/assets/gate.jpg", "/assets/barnside.jpg"];
-    return (names.length ? names : ["Eufy"]).slice(0, 3).map((name, i) => ({ name, detail: "Open to see motion", image: images[i % 3] }));
+    return (names.length ? names : ["Eufy"]).slice(0, 3).map((name) => ({ name, detail: "Open Eufy for the latest picture", image: "" }));
   }
 
   function renderWeather() {
@@ -520,11 +556,11 @@
     const latest = list[0];
     view.innerHTML = `<div class="page">${pageHead("BirdNET", state.demo ? "Latest birds · preview" : "Birdy")}
       <div class="birdpage">
-        <section class="glass" style="padding:22px">${latest ? `<div class="hero">${img(latest.image || "/assets/robin.jpg", "/assets/robin.jpg", latest.name)}<div class="shade"></div><div class="c">${latest.confidence || ""}%</div><div class="t"><div class="n">${esc(latest.name)}</div><div class="s">${esc(latest.time)} · ${esc(latest.place || "")}</div></div></div>` : `<p class="empty">${esc((state.birds && state.birds.error) || "Waiting for BirdNET.")}</p>`}
-          <p class="hint">${state.birds && state.birds.today != null ? state.birds.today + " detections today." : ""} On the Pi this page is your Birdy dashboard.</p>
+        <section class="glass" style="padding:22px">${latest ? `<div class="hero">${birdPhoto(latest)}<div class="shade"></div><div class="c">${latest.confidence == null ? "" : latest.confidence + "%"}</div><div class="t"><div class="n">${esc(latest.name)}</div><div class="s">${esc(latest.time)} · ${latest.confidence == null ? "" : latest.confidence + "%"}</div></div></div>` : `<p class="empty">${esc((state.birds && state.birds.error) || "Waiting for Birdy.")}</p>`}
+          <p class="hint">${state.birds && state.birds.today != null ? state.birds.today + " detections today. The list updates on its own." : "The list updates on its own."}</p>
         </section>
         <section class="glass birdlist"><div class="ch">Recent</div>
-          ${list.map((bird) => `<div class="r bl"><span class="r">${img(bird.image || "/assets/robin.jpg", "/assets/robin.jpg", bird.name)} ${esc(bird.name)}</span><span class="tm">${esc(bird.time)}</span></div>`).join("")}
+          ${list.map((bird) => `<div class="r bl"><span class="r">${birdPhoto(bird)} ${esc(bird.name)}</span><span class="tm">${esc(bird.time)}${bird.confidence != null ? " · " + bird.confidence + "%" : ""}</span></div>`).join("")}
         </section>
       </div></div>`;
   }
@@ -544,12 +580,12 @@
     view.className = "scroll";
     view.innerHTML = `<div class="page">${pageHead("Settings", "Saved on this Pi only")}
       <form class="settings" id="settings-form">
-        ${card("Weather station", "Use the Ecowitt cloud keys, or type the gateway box’s IP address instead. You do not need both.", `
+        ${card("Weather station", "The API key and the station MAC are the two things to type. The Ecowitt cloud also asks for an Application Key: on ecowitt.net open your profile, then Private Center, and copy it. If the gateway box is on this Wi-Fi, the dashboard finds it and uses it with no keys.", `
           <div class="fields">
-            ${field("Application key", "applicationKey", eco.applicationKey, "text", true)}
             ${field("API key", "apiKey", eco.apiKey, "text", true)}
             ${field("Station MAC address", "mac", eco.mac)}
-            ${field("Gateway IP, if you are not using the cloud", "gatewayIp", eco.gatewayIp)}
+            ${field("Application key (ecowitt.net → profile → Private Center)", "applicationKey", eco.applicationKey, "text", true)}
+            ${field("Gateway IP, only if it was not found on its own", "gatewayIp", eco.gatewayIp)}
           </div>`)}
         ${card("Spotify", "Create a free app at developer.spotify.com. Set the redirect address to http://127.0.0.1:8090/api/spotify/callback . The Pi also shows up in the Spotify app as a speaker called Dalewood Farm. That part needs Spotify Premium, which you have.", `
           <div class="fields">
@@ -620,8 +656,11 @@
     view.className = "scroll";
     let body = "";
     if (step === 0) body = `<h2>Welcome to Dalewood Home Tab</h2><p class="hint">This screen is the home hub for the farm. You can skip anything you do not have yet and come back to Settings later. A mouse works anywhere a finger does. Tap the white bar on the left, or move the pointer to it, to open the menu.</p>`;
-    if (step === 1) body = `<h2>Weather station</h2><p class="hint">On a computer, open ecowitt.net, sign in, and open the user page. Copy the Application key, the API key, and the station MAC. Or, if the little gateway box is on this Wi-Fi, type its IP address and leave the keys blank.</p>
-      ${field("Application key", "applicationKey", "", "text", true)}${field("API key", "apiKey", "", "text", true)}${field("MAC address", "mac", "")}${field("Gateway IP instead", "gatewayIp", "")}`;
+    if (step === 1) body = `<h2>Weather station</h2><p class="hint">Type the API key and the station MAC. The Ecowitt cloud also needs an Application Key. On ecowitt.net open your profile, then Private Center, and copy that key. Leave it blank if the gateway box is on this Wi-Fi: it is found on its own.</p>
+      ${field("API key", "apiKey", (state.config.ecowitt || {}).apiKey || "", "text", true)}
+      ${field("MAC address", "mac", (state.config.ecowitt || {}).mac || "")}
+      ${field("Application key (Private Center)", "applicationKey", (state.config.ecowitt || {}).applicationKey || "", "text", true)}
+      ${field("Gateway IP, if you already know it", "gatewayIp", (state.config.ecowitt || {}).gatewayIp || "")}`;
     if (step === 2) body = `<h2>Spotify</h2><p class="hint">Open developer.spotify.com/dashboard and create an app. Copy the Client ID. In the app’s settings, add this redirect address exactly: http://127.0.0.1:8090/api/spotify/callback . Then come back here and sign in. The speaker named Dalewood Farm appears in the Spotify phone app on its own.</p>
       ${field("Client ID", "clientId", (state.config.spotify || {}).clientId)}<div class="actions"><button class="primary" type="button" data-act="spotify-login">Sign in to Spotify</button></div>`;
     if (step === 3) body = `<h2>Cameras</h2><p class="hint">The yard, lower barn and cattle shed are already listed. Type the password you use on each camera’s own web page.</p>${camFields(state.config.cameras || [])}`;
@@ -1016,7 +1055,27 @@
     }
   });
 
-  window.addEventListener("hashchange", () => { state.force = true; applyRoute(); armIdle(); });
+  function refreshHomeStills() {
+    if (state.demo) return;
+    state.previewGen = Date.now();
+    document.querySelectorAll("[data-preview]").forEach((image) => {
+      const id = image.dataset.preview;
+      if (!id) return;
+      image.closest(".feed") && image.closest(".feed").classList.remove("offline");
+      image.src = "/api/cameras/preview/" + encodeURIComponent(id) + "?fresh=1&v=" + state.previewGen;
+    });
+  }
+
+  window.addEventListener("hashchange", () => {
+    const previous = state.route;
+    state.force = true;
+    if (currentRoute() === "home" && previous !== "home") {
+      state.previewGen = Date.now();
+      state.previewFresh = true;
+    }
+    applyRoute();
+    armIdle();
+  });
   window.addEventListener("resize", fit);
   window.addEventListener("message", (event) => {
     if (event.data && event.data.type === "dalewood-activity") noteActivity({ type: "pointermove", pointerType: "mouse", movementX: 1, movementY: 1 });
@@ -1039,8 +1098,25 @@
       paintPanel();
       if (!STABLE.has(state.route)) { state.force = true; applyRoute(); }
       else if (state.route === "screensaver") renderSaver();
+      else if (state.route === "birds") { state.force = true; applyRoute(); }
     }).catch(() => {});
   }, 30000);
+  setInterval(() => {
+    if (state.demo || state.route !== "home") return;
+    refreshHomeStills();
+    document.querySelectorAll(".feed .stamp").forEach((el) => { el.textContent = clockStamp(); });
+  }, PREVIEW_MS);
+  setInterval(() => {
+    if (state.demo) return;
+    api("/api/birds").then((data) => {
+      state.birds = data;
+      paintPanel();
+      if (state.route === "home" || state.route === "birds") {
+        state.force = true;
+        applyRoute();
+      }
+    }).catch(() => {});
+  }, BIRD_MS);
 
   async function boot() {
     const params = new URLSearchParams(location.search);

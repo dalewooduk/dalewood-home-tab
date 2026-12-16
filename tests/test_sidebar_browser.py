@@ -87,6 +87,57 @@ class SidebarBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_touch_scrolls_settings_and_setup(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(has_touch=True, viewport={"width": 1366, "height": 768})
+            page = context.new_page()
+            try:
+                for route, skips in (("settings", 0), ("setup", 3)):
+                    page.goto(f"http://127.0.0.1:{self.port}/?demo=1#{route}", wait_until="domcontentloaded")
+                    page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                    for _ in range(skips):
+                        page.locator("[data-act=setup-skip]").click()
+                    info = page.evaluate(
+                        """() => {
+                            const view = document.querySelector('#view');
+                            const stage = document.querySelector('#stage');
+                            const cs = getComputedStyle(view);
+                            return {
+                                overflowY: cs.overflowY,
+                                touchAction: cs.touchAction,
+                                scroll: view.classList.contains('scroll'),
+                                taller: view.scrollHeight > view.clientHeight + 40,
+                                zoom: stage.style.zoom,
+                                transform: stage.style.transform,
+                            };
+                        }"""
+                    )
+                    self.assertTrue(info["scroll"], info)
+                    self.assertIn(info["overflowY"], ("auto", "scroll"))
+                    self.assertNotEqual(info["touchAction"], "none")
+                    self.assertTrue(info["zoom"])
+                    self.assertEqual(info["transform"], "none")
+                    self.assertTrue(info["taller"], info)
+                    before = page.evaluate("() => document.querySelector('#view').scrollTop")
+                    box = page.locator("#view").bounding_box()
+                    x = box["x"] + min(180, box["width"] * 0.45)
+                    y1 = box["y"] + box["height"] * 0.72
+                    y2 = box["y"] + box["height"] * 0.22
+                    cdp = page.context.new_cdp_session(page)
+                    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y1, "id": 0}]})
+                    for step in range(1, 8):
+                        y = y1 + (y2 - y1) * step / 7
+                        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y, "id": 0}]})
+                    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                    page.wait_for_timeout(400)
+                    after = page.evaluate("() => document.querySelector('#view').scrollTop")
+                    self.assertGreater(after, before + 15, (route, before, after, info))
+            finally:
+                browser.close()
+
     def _handle_point(self, page):
         box = page.locator("#handle").bounding_box()
         self.assertIsNotNone(box, "the menu tab has no box")

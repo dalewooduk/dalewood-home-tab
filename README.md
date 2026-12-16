@@ -51,18 +51,33 @@ The on-screen keyboard appears when you tap a box. A USB keyboard types in the n
 
 ## Weather (Ecowitt)
 
-You can use the Ecowitt website, or the little gateway box on your own Wi-Fi. You do not need both. If you fill in the cloud keys, those are used. If you only type the gateway’s IP address, the Pi reads the station directly.
+If the little Ecowitt gateway box is on the same Wi-Fi as the Pi, the dashboard finds it and shows the weather with no keys at all.
 
-Cloud keys, on any computer:
+To use the Ecowitt website instead, two things are required, and one extra key:
 
-1. Go to [ecowitt.net](https://ecowitt.net) and sign in.
-2. Open your account / API page.
-3. Copy the **Application Key**, the **API Key**, and the station **MAC address** (it looks like `A1:B2:C3:D4:E5:F6`).
-4. On the Pi, open **Settings** and paste the three values. Tap **Save**.
+1. The **API key**
+2. The station **MAC address** (it looks like `A1:B2:C3:D4:E5:F6`)
+3. The **Application Key**. The Ecowitt cloud will not answer without it. On [ecowitt.net](https://ecowitt.net), sign in, open your profile, then **Private Center**, and copy the Application Key.
 
-The numbers on the screen (temperature, rain, wind, humidity) come from your station. The “next hours” and the 5-day row are a forecast for Cropton, so you can see what is coming. The line under the big temperature is today’s temperature from the station.
+On the Pi you can type them in Settings, or paste one line in the Terminal. Use your own key and MAC, not an example:
 
-If the gateway is on the same Wi-Fi, type its IP address (for example `192.168.1.50`) in **Gateway IP** and leave the keys blank. The Pi asks the gateway no more than once a minute.
+```bash
+dalewood-home-tab set weather --api-key YOUR_API_KEY --mac YOUR_MAC --app-key YOUR_APPLICATION_KEY
+```
+
+The line `--app-key` can be left off when the gateway is on the Wi-Fi. The dashboard restarts and the weather shows straight away.
+
+The numbers on the screen come from your station. The next hours and the 5-day row are a forecast for Cropton. The line under the big temperature is today’s temperature from the station.
+
+## Update
+
+Your settings, camera passwords, and the logins in the browser (Eufy, Spotify, Google) stay on the Pi when you update. They are not inside the program folder.
+
+```bash
+dalewood-home-tab update
+```
+
+Running the install line again does the same thing and also leaves those files alone.
 
 ## Spotify
 
@@ -113,7 +128,7 @@ In **Settings**, type the password for each camera (the same one you use on the 
 
 On the camera’s own web page, turn on **Hikvision-CGI / ISAPI** and **RTSP**, and set the picture to **H.264** if a camera stays black.
 
-Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
+The home screen shows a still picture from each camera, refreshed about once a minute, and again when you come back from the slideshow. It says what time that still was taken. Tap a picture to open the live view. Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
 
 The camera page is the same program that already ran the Hikvision domes. It starts with the dashboard. The small video helper it needs is downloaded the first time, from the internet, into this Pi. It is not stored in the public project.
 
@@ -131,7 +146,7 @@ The home screen cannot read Eufy’s motion list (Eufy does not offer a simple f
 
 **BirdNET** opens your Birdy page, at `http://birdnetpi1.local:3001/` unless you change the address in Settings. The menu stays on top of it, the same way as Eufy.
 
-The “latest bird” card on the home screen asks Birdy, and if needed BirdNET-Pi or BirdNET-Go, for a short list of recent birds. If that computer is off, or it does not publish a list, the card says so and the full BirdNET page still opens from the menu.
+The latest-bird card asks Birdy for today’s detections (`/api/detections/today`) about every 20 seconds and updates on its own, newest first, with the bird’s name, the time and how sure Birdy was. If that computer is off, the card says so and the full BirdNET page still opens from the menu.
 
 ## Screen, Wi-Fi and updates
 

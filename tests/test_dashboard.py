@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import stat
@@ -9,9 +11,11 @@ import tempfile
 import threading
 import unittest
 import urllib.request
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-from dashboard import birds, photos, weather
+from dashboard import birds, discover, photos, weather
+from dashboard.cli import main as cli_main
 from dashboard.configstore import Store, default_config
 from dashboard.server import Handler
 from http.server import ThreadingHTTPServer
@@ -103,6 +107,56 @@ class PhotoAndBirdTests(unittest.TestCase):
         self.assertEqual(birds.parse_any({"nope": 1})[0], [])
 
 
+class PersistenceTests(unittest.TestCase):
+    def test_blank_secret_does_not_wipe_a_saved_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "config.json")
+            store.save({"ecowitt": {"apiKey": "example-api-key", "mac": "00:11:22:33:44:55", "applicationKey": "example-app-key"}})
+            kept = store.save({"ecowitt": {"apiKey": "", "applicationKey": ""}})
+            self.assertEqual(kept["ecowitt"]["apiKey"], "example-api-key")
+            self.assertEqual(kept["ecowitt"]["applicationKey"], "example-app-key")
+            mode = stat.S_IMODE(store.path.stat().st_mode)
+            self.assertEqual(mode, 0o600)
+
+    def test_new_default_keys_merge_without_resetting_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text('{"ecowitt": {"apiKey": "example-api-key", "mac": "AA:BB:CC:DD:EE:FF"}, "placeName": "Dalewood Farm"}\n', encoding="utf-8")
+            os.chmod(path, 0o600)
+            loaded = Store(path).snapshot()
+            self.assertEqual(loaded["ecowitt"]["apiKey"], "example-api-key")
+            self.assertIn("screensaverMinutes", loaded["display"])
+            self.assertEqual(loaded["placeName"], "Dalewood Farm")
+
+    def test_installer_and_kiosk_keep_logins(self):
+        root = Path(__file__).resolve().parents[1]
+        install = (root / "install.sh").read_text(encoding="utf-8")
+        kiosk = (root / "kiosk" / "dalewood-kiosk.sh").read_text(encoding="utf-8")
+        cli = (root / "dashboard" / "cli.py").read_text(encoding="utf-8")
+        self.assertNotRegex(install, r"rm\s[^\n]*config\.json")
+        self.assertNotRegex(install, r"rm\s[^\n]*chromium")
+        self.assertIn("left as they are", install)
+        self.assertIn("/usr/local/bin/dalewood-home-tab", install)
+        self.assertNotIn("--incognito", kiosk)
+        self.assertNotIn("--guest", kiosk)
+        self.assertIn(".config/dalewood-home-tab/chromium", kiosk)
+        self.assertIn("--ozone-platform=wayland", kiosk)
+        self.assertIn("--touch-events=enabled", kiosk)
+        self.assertIn("config.json", cli)
+        self.assertIn("chromium", cli)
+
+    def test_home_stills_and_bird_poll_are_light(self):
+        js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
+        css = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
+        self.assertIn("PREVIEW_MS = 45000", js)
+        self.assertIn("BIRD_MS = 20000", js)
+        self.assertIn("/api/cameras/preview/", js)
+        self.assertIn("Camera offline", js)
+        self.assertNotIn("touch-action:none", css.replace(" ", ""))
+        self.assertIn("-webkit-overflow-scrolling:touch", css.replace(" ", ""))
+        self.assertIn("zoom", js)
+
+
 class SelectorTests(unittest.TestCase):
     def test_menu_tab_is_styled_by_its_id(self):
         root = Path(__file__).resolve().parents[1]
@@ -178,6 +232,75 @@ class ServerTests(unittest.TestCase):
         self.assertIn(b"Dalewood Farm", page)
         status, birds_body = self.get("/api/birds?demo=1")
         self.assertEqual(json.loads(birds_body)["birds"][0]["name"], "Robin")
+
+
+class BirdyAndGatewayTests(unittest.TestCase):
+    def test_birdy_today_is_newest_first(self):
+        payload = [
+            {"commonName": "Robin", "scientificName": "Erithacus rubecula", "time": "14:52:01", "confidence": 0.96},
+            {"commonName": "Blue Tit", "scientificName": "Cyanistes caeruleus", "time": "14:37:10", "confidence": 0.8},
+        ]
+        rows, today = birds.parse_any(payload)
+        self.assertEqual(rows[0]["name"], "Robin")
+        self.assertEqual(rows[0]["time"], "14:52")
+        self.assertEqual(rows[0]["confidence"], 96)
+        self.assertEqual(rows[1]["name"], "Blue Tit")
+        self.assertEqual(today, 2)
+        urls = birds.candidate_urls("http://birdnetpi1.local:3001/")
+        self.assertTrue(urls[0].endswith("/api/detections/today"))
+
+    def test_arp_finds_the_station_mac(self):
+        text = "192.168.1.50 dev eth0 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n192.168.1.80 dev eth0 lladdr 11:22:33:44:55:66 STALE\n"
+        self.assertEqual(discover.parse_arp(text, "aa-bb-cc-dd-ee-ff"), "192.168.1.50")
+        self.assertEqual(discover.parse_arp(text, "00:00:00:00:00:00"), "")
+
+    def test_gateway_probe_accepts_livedata(self):
+        class GatewayHandler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                if self.path.startswith("/get_livedata_info"):
+                    body = b'{"common_list":[{"id":"0x02","val":"4.2","unit":"C"}]}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_error(404)
+
+            def log_message(self, fmt, *args):
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), GatewayHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            self.assertTrue(discover.probe_gateway("127.0.0.1", timeout=1, port=port))
+            self.assertFalse(discover.probe_gateway("8.8.8.8", timeout=0.2))
+        finally:
+            server.shutdown()
+
+    def test_weather_cli_saves_privately_and_does_not_print_the_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = cli_main([
+                    "set", "weather",
+                    "--api-key", "example-api-key",
+                    "--mac", "aabbccddeeff",
+                    "--app-key", "example-app-key",
+                    "--config", str(path),
+                    "--no-restart",
+                ])
+            self.assertEqual(code, 0)
+            self.assertNotIn("example-api-key", stdout.getvalue())
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["ecowitt"]["apiKey"], "example-api-key")
+            self.assertEqual(saved["ecowitt"]["mac"], "AA:BB:CC:DD:EE:FF")
+            self.assertEqual(saved["ecowitt"]["applicationKey"], "example-app-key")
+            self.assertEqual(saved["placeName"], "Dalewood Farm")
 
 
 if __name__ == "__main__":

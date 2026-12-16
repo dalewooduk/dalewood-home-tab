@@ -1,0 +1,10 @@
+#!/bin/bash
+# Update the dashboard, or save the weather settings, without touching logins.
+ROOT="${DALEWOOD_ROOT:-/opt/dalewood-home-tab}"
+if [ ! -d "$ROOT/dashboard" ]; then
+  echo "Dalewood Home Tab is not installed in $ROOT."
+  echo "If you are trying it on a laptop, run:  python3 -m dashboard.cli"
+  exit 1
+fi
+cd "$ROOT"
+exec python3 -m dashboard.cli "$@"

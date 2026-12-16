@@ -117,6 +117,21 @@ class Store:
             raise ValueError("Settings must be a JSON object.")
         with self._lock:
             merged = _merge(self._data, incoming)
+            # A blank secret means "leave what is already saved", so an update
+            # or a half-filled form cannot wipe a key that was typed once.
+            for group, key in (
+                ("ecowitt", "apiKey"),
+                ("ecowitt", "applicationKey"),
+                ("spotify", "clientId"),
+                ("spotify", "clientSecret"),
+                ("spotify", "refreshToken"),
+                ("spotify", "accessToken"),
+                ("drive", "apiKey"),
+            ):
+                old = str((self._data.get(group) or {}).get(key) or "")
+                new = str((merged.get(group) or {}).get(key) or "")
+                if old and not new:
+                    merged.setdefault(group, {})[key] = old
             # An empty camera password means "leave the saved one", so a
             # settings save does not wipe a password the form did not resend.
             old_cams = {c.get("host"): c for c in self._data.get("cameras") or []}

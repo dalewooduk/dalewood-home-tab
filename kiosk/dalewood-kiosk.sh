@@ -53,27 +53,35 @@ if [ -z "$browser" ]; then
   exit 1
 fi
 
+# Logins live here, outside the installed program, so an update cannot wipe them.
+# Do not use incognito, a guest session, or a temporary profile.
 profile="${HOME}/.config/dalewood-home-tab/chromium"
 mkdir -p "$profile"
 ext="/opt/dalewood-home-tab/extension"
 
+args=(
+  --kiosk
+  --start-fullscreen
+  --no-first-run
+  --disable-translate
+  --disable-infobars
+  --disable-session-crashed-bubble
+  --disable-features=TranslateUI
+  --check-for-update-interval=31536000
+  --autoplay-policy=no-user-gesture-required
+  --password-store=basic
+  --overscroll-history-navigation=0
+  --touch-events=enabled
+  --user-data-dir="$profile"
+  --load-extension="$ext"
+  --disable-extensions-except="$ext"
+)
+# labwc and wayfire pass touches through Wayland. Chromium has to be told.
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  args+=(--ozone-platform=wayland --enable-features=UseOzonePlatform)
+fi
+
 while true; do
-  "$browser" \
-    --kiosk \
-    --start-fullscreen \
-    --no-first-run \
-    --disable-translate \
-    --disable-infobars \
-    --disable-session-crashed-bubble \
-    --disable-features=TranslateUI \
-    --check-for-update-interval=31536000 \
-    --autoplay-policy=no-user-gesture-required \
-    --password-store=basic \
-    --overscroll-history-navigation=0 \
-    --touch-events=enabled \
-    --user-data-dir="$profile" \
-    --load-extension="$ext" \
-    --disable-extensions-except="$ext" \
-    "http://127.0.0.1:8090/" || true
+  "$browser" "${args[@]}" "http://127.0.0.1:8090/" || true
   sleep 2
 done
