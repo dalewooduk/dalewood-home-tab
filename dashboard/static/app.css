@@ -8,7 +8,7 @@
 html,body{margin:0;height:100%;overflow:hidden;background:#070a12;color:#eef2f8}
 html.cursor-hidden,html.cursor-hidden *{cursor:none !important}
 button,input,textarea{font:inherit;color:inherit}
-button{background:none;border:0;padding:0;cursor:pointer;touch-action:manipulation}
+button{background:none;border:0;padding:0;cursor:pointer;touch-action:pan-y}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #8fc1ff;outline-offset:3px}
 img{display:block;max-width:100%}
 #stage{position:absolute;width:1920px;height:1200px;left:0;top:0;transform-origin:top left;overflow:hidden;
@@ -19,8 +19,14 @@ img{display:block;max-width:100%}
 #powerblank{position:fixed;inset:0;z-index:10000;background:#000;display:none}
 #powerblank.on{display:block}
 #view{overflow:hidden}
-#view.scroll{overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
-#view.scroll .page{position:relative;inset:auto;height:auto;min-height:100%}
+#view.scroll, .birdlist{overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:auto;scrollbar-color:rgba(255,255,255,.7) rgba(255,255,255,.08)}
+#view.scroll .page{position:relative;inset:auto;height:auto;min-height:100%;padding-right:130px}
+#view.scroll::-webkit-scrollbar, .birdlist::-webkit-scrollbar{width:44px}
+#view.scroll::-webkit-scrollbar-track, .birdlist::-webkit-scrollbar-track{background:rgba(255,255,255,.08)}
+#view.scroll::-webkit-scrollbar-thumb, .birdlist::-webkit-scrollbar-thumb{background:rgba(255,255,255,.62);border-radius:22px;border:8px solid transparent;background-clip:padding-box;min-height:140px}
+#scrollhelp{position:absolute;right:8px;top:50%;transform:translateY(-50%);z-index:70;display:none;flex-direction:column;gap:18px}
+#scrollhelp.on{display:flex}
+#scrollhelp button{width:92px;height:92px;border-radius:28px;background:rgba(20,26,40,.82);border:2px solid rgba(255,255,255,.35);font-size:40px;line-height:1;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 
 .glass{background:rgba(255,255,255,.065);border:1.5px solid rgba(255,255,255,.11);border-radius:32px;box-shadow:0 20px 50px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.08)}
 .main{position:absolute;inset:0;padding:44px 52px 44px 84px;display:flex;flex-direction:column;gap:24px}
@@ -204,7 +210,7 @@ img{display:block;max-width:100%}
 
 .birdpage{flex:1;display:grid;grid-template-columns:420px 1fr;gap:18px;min-height:0}
 .birdpage .hero{height:280px}
-.birdlist{padding:22px;overflow:auto}
+.birdlist{padding:22px 56px 22px 22px}
 .birdlist .r{width:100%;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08)}
 
 .settings{display:flex;flex-direction:column;gap:16px;padding-bottom:40px}

@@ -131,6 +131,7 @@
     const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1200);
     stage.style.zoom = String(scale);
     stage.style.transform = "none";
+    refreshScrollHelp();
     const width = 1920 * scale;
     const height = 1200 * scale;
     stage.style.left = Math.max(0, (window.innerWidth - width) / 2) + "px";
@@ -270,7 +271,14 @@
     state.swallowUntil = Date.now() + 700;
     wakeFromIdle();
   }, true);
+  let dragSuppressClick = false;
   window.addEventListener("click", (event) => {
+    if (dragSuppressClick) {
+      dragSuppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (Date.now() < state.swallowUntil || asleep()) {
       event.preventDefault();
       event.stopPropagation();
@@ -278,6 +286,144 @@
       if (asleep()) wakeFromIdle();
     }
   }, true);
+
+  let dragGesture = null;
+  let dragGlide = 0;
+
+  function dragZoom(el) {
+    let scale = 1;
+    let node = el;
+    while (node && node !== document.documentElement) {
+      const value = parseFloat(getComputedStyle(node).zoom);
+      if (value && !Number.isNaN(value)) scale *= value;
+      node = node.parentElement;
+    }
+    return scale || 1;
+  }
+
+  function dragScroller(node) {
+    let el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    while (el && el !== document.documentElement) {
+      if (el.id === "scrollhelp" || el.id === "handle" || el.id === "panel") return null;
+      const oy = getComputedStyle(el).overflowY;
+      if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight + 8) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function dragOnScroll() {
+    const gesture = dragGesture;
+    if (!gesture || gesture.writing) return;
+    if (Math.abs(gesture.scroller.scrollTop - gesture.expected) <= 1) return;
+    gesture.native = true;
+  }
+
+  function onDragDown(event) {
+    if (asleep() || (event.button && event.button !== 0)) return;
+    const target = event.target;
+    if (!target || !target.closest) return;
+    if (target.closest("input, textarea, select, [contenteditable='true'], [data-ptz], #scrollhelp")) return;
+    const scroller = dragScroller(target);
+    if (!scroller) return;
+    cancelAnimationFrame(dragGlide);
+    scroller.addEventListener("scroll", dragOnScroll, { passive: true });
+    dragGesture = {
+      id: event.pointerId,
+      scroller,
+      startY: event.clientY,
+      lastY: event.clientY,
+      startTop: scroller.scrollTop,
+      expected: scroller.scrollTop,
+      lastT: performance.now(),
+      velocity: 0,
+      dragged: false,
+      native: false,
+      writing: false,
+      zoom: dragZoom(scroller),
+    };
+  }
+
+  function onDragMove(event) {
+    const gesture = dragGesture;
+    if (!gesture || event.pointerId !== gesture.id || gesture.native) return;
+    if (Math.abs(gesture.scroller.scrollTop - gesture.expected) > 2) {
+      gesture.native = true;
+      return;
+    }
+    const dy = event.clientY - gesture.startY;
+    if (!gesture.dragged) {
+      if (Math.abs(dy) < 8) return;
+      gesture.dragged = true;
+      try { gesture.scroller.setPointerCapture(event.pointerId); } catch (err) { /* the pointer may already be gone */ }
+    }
+    const now = performance.now();
+    const delta = (gesture.lastY - event.clientY) / (gesture.zoom || 1);
+    const dt = Math.max(1, now - gesture.lastT);
+    gesture.velocity = delta / dt;
+    gesture.expected = gesture.scroller.scrollTop + delta;
+    gesture.writing = true;
+    gesture.scroller.scrollTop = gesture.expected;
+    gesture.writing = false;
+    gesture.lastY = event.clientY;
+    gesture.lastT = now;
+    if (event.pointerType !== "touch") event.preventDefault();
+  }
+
+  function onDragEnd(event) {
+    const gesture = dragGesture;
+    if (!gesture || (event && event.pointerId !== gesture.id)) return;
+    gesture.scroller.removeEventListener("scroll", dragOnScroll);
+    try { gesture.scroller.releasePointerCapture(gesture.id); } catch (err) { /* not captured */ }
+    if (gesture.dragged && !gesture.native) {
+      dragSuppressClick = true;
+      setTimeout(() => { dragSuppressClick = false; }, 500);
+      const scroller = gesture.scroller;
+      let velocity = gesture.velocity;
+      let last = performance.now();
+      const step = (now) => {
+        const dt = Math.min(34, now - last);
+        last = now;
+        scroller.scrollTop += velocity * dt;
+        velocity *= Math.pow(0.92, dt / 16);
+        if (Math.abs(velocity) > 0.04 && dragGesture === null) dragGlide = requestAnimationFrame(step);
+      };
+      dragGlide = requestAnimationFrame(step);
+    }
+    dragGesture = null;
+    refreshScrollHelp();
+  }
+
+  window.addEventListener("pointerdown", onDragDown, true);
+  window.addEventListener("pointermove", onDragMove, true);
+  window.addEventListener("pointerup", onDragEnd, true);
+  window.addEventListener("pointercancel", onDragEnd, true);
+  const scrollUp = document.getElementById("scroll-up");
+  const scrollDown = document.getElementById("scroll-down");
+  if (scrollUp) scrollUp.addEventListener("click", () => nudgePage(-1));
+  if (scrollDown) scrollDown.addEventListener("click", () => nudgePage(1));
+
+  function pageScroller() {
+    const list = document.querySelector("#view .birdlist");
+    if (list && list.scrollHeight > list.clientHeight + 8) return list;
+    if (view.classList.contains("scroll") && view.scrollHeight > view.clientHeight + 8) return view;
+    return null;
+  }
+
+  function refreshScrollHelp() {
+    const help = document.getElementById("scrollhelp");
+    if (!help) return;
+    const scroller = pageScroller();
+    help.classList.toggle("on", !!scroller && !asleep() && state.route !== "screensaver");
+  }
+
+  function nudgePage(direction) {
+    const scroller = pageScroller();
+    if (!scroller) return;
+    cancelAnimationFrame(dragGlide);
+    scroller.scrollTop += direction * Math.round(scroller.clientHeight * 0.7);
+    refreshScrollHelp();
+  }
 
   let closeTimer = 0;
   let pinned = false;
@@ -864,6 +1010,7 @@
     }
     paintPanel();
     document.documentElement.dataset.route = state.route;
+    refreshScrollHelp();
   }
 
   function show(route) {

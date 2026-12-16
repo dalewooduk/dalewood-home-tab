@@ -66,6 +66,8 @@ ext="/opt/dalewood-home-tab/extension"
 # Flags chosen for a 1 GB Pi. GPU drawing stays on.
 # Do not force a Wayland platform flag. The Pi's Chromium wrapper already
 # selects Wayland, and forcing that flag stopped touch.
+# --touch-events=enabled keeps taps and finger-drags. Do not disable touch
+# scrolling, and do not add a platform flag of our own.
 args=(
   --kiosk
   --start-fullscreen

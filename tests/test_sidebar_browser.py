@@ -139,6 +139,70 @@ class SidebarBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_mouse_drag_scrolls_settings_and_a_drag_is_not_a_click(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(has_touch=True, viewport={"width": 1366, "height": 768})
+            page = context.new_page()
+            try:
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1#settings", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                page.wait_for_selector("#scrollhelp.on")
+                self.assertEqual(page.evaluate("() => getComputedStyle(document.querySelector('#view')).touchAction"), "pan-y")
+                before = page.evaluate("() => document.querySelector('#view').scrollTop")
+                spot = page.evaluate(
+                    """() => {
+                        const view = document.querySelector('#view');
+                        const rect = view.getBoundingClientRect();
+                        for (let y = rect.bottom - 70; y > rect.top + 50; y -= 16) {
+                            const x = rect.left + Math.min(220, rect.width * 0.3);
+                            const el = document.elementFromPoint(x, y);
+                            if (!el || el.closest('input, textarea, select, button, #scrollhelp')) continue;
+                            return { x, y };
+                        }
+                        return null;
+                    }"""
+                )
+                self.assertIsNotNone(spot, "no empty spot on Settings to drag")
+                page.mouse.move(spot["x"], spot["y"])
+                page.mouse.down()
+                page.mouse.move(spot["x"], spot["y"] - 220, steps=12)
+                page.mouse.up()
+                page.wait_for_timeout(80)
+                dragged = page.evaluate("() => document.querySelector('#view').scrollTop")
+                self.assertGreater(dragged, before + 30, (before, dragged, spot))
+                page.wait_for_timeout(900)
+
+                page.evaluate("() => { document.querySelector('#view').scrollTop = 0; }")
+                page.locator("#scroll-down").click()
+                page.wait_for_timeout(50)
+                self.assertGreater(page.evaluate("() => document.querySelector('#view').scrollTop"), 40)
+
+                field = page.locator("#view input[name=brightness]")
+                field.scroll_into_view_if_needed()
+                held = page.evaluate("() => document.querySelector('#view').scrollTop")
+                box = field.bounding_box()
+                page.mouse.move(box["x"] + 20, box["y"] + 20)
+                page.mouse.down()
+                page.mouse.move(box["x"] + 20, box["y"] - 100, steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(50)
+                self.assertLess(abs(page.evaluate("() => document.querySelector('#view').scrollTop") - held), 8)
+
+                button = page.locator("#view [data-go=bluetooth]")
+                button.scroll_into_view_if_needed()
+                button_box = button.bounding_box()
+                page.mouse.move(button_box["x"] + 30, button_box["y"] + 20)
+                page.mouse.down()
+                page.mouse.move(button_box["x"] + 30, button_box["y"] - 160, steps=10)
+                page.mouse.up()
+                page.wait_for_timeout(200)
+                self.assertIn("settings", page.evaluate("() => location.hash"))
+            finally:
+                browser.close()
+
     def test_section_timeout_blank_and_wake(self):
         from playwright.sync_api import sync_playwright
 

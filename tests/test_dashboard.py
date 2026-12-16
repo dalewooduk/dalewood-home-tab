@@ -163,6 +163,8 @@ class PersistenceTests(unittest.TestCase):
         self.assertNotIn("touch-action:none", css.replace(" ", ""))
         self.assertIn("-webkit-overflow-scrolling:touch", css.replace(" ", ""))
         self.assertIn("zoom", js)
+        self.assertIn("setPointerCapture", js)
+        self.assertIn("scroll-down", (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "index.html").read_text(encoding="utf-8"))
 
 
 class SelectorTests(unittest.TestCase):
@@ -326,6 +328,51 @@ class BirdyAndGatewayTests(unittest.TestCase):
             self.assertEqual(saved["ecowitt"]["mac"], "AA:BB:CC:DD:EE:FF")
             self.assertEqual(saved["ecowitt"]["applicationKey"], "example-app-key")
             self.assertEqual(saved["placeName"], "Dalewood Farm")
+
+    def test_photo_and_spotify_cli_keep_other_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(
+                '{"placeName": "Dalewood Farm", "ecowitt": {"apiKey": "example-api-key"}, '
+                '"drive": {"apiKey": "drive-key-stays"}, "spotify": {"clientSecret": "secret-stays"}}\n',
+                encoding="utf-8",
+            )
+            os.chmod(path, 0o600)
+            stdout = io.StringIO()
+            link = "https://drive.google.com/drive/folders/1AbCdefGHIjklMNOP?usp=sharing"
+            with contextlib.redirect_stdout(stdout):
+                code = cli_main(["set", "photos", "--drive-url", link, "--config", str(path), "--no-restart"])
+            self.assertEqual(code, 0)
+            self.assertNotIn("1AbCdefGHIjklMNOP", stdout.getvalue())
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["drive"]["folder"], "https://drive.google.com/drive/folders/1AbCdefGHIjklMNOP")
+            self.assertEqual(saved["drive"]["apiKey"], "drive-key-stays")
+            self.assertEqual(saved["ecowitt"]["apiKey"], "example-api-key")
+            self.assertEqual(saved["placeName"], "Dalewood Farm")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli_main([
+                    "set", "photos", "--drive-url", "1AbCdefGHIjklMNOP",
+                    "--config", str(path), "--no-restart",
+                ])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["drive"]["folder"], "https://drive.google.com/drive/folders/1AbCdefGHIjklMNOP")
+            with self.assertRaises(SystemExit):
+                cli_main(["set", "photos", "--drive-url", "not a link", "--config", str(path), "--no-restart"])
+            spot_out = io.StringIO()
+            with contextlib.redirect_stdout(spot_out):
+                code = cli_main([
+                    "set", "spotify", "--client-id", "0123456789abcdef0123456789abcdef",
+                    "--config", str(path), "--no-restart",
+                ])
+            self.assertEqual(code, 0)
+            self.assertNotIn("0123456789abcdef", spot_out.getvalue())
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["spotify"]["clientId"], "0123456789abcdef0123456789abcdef")
+            self.assertEqual(saved["spotify"]["clientSecret"], "secret-stays")
+            self.assertEqual(saved["drive"]["folder"], "https://drive.google.com/drive/folders/1AbCdefGHIjklMNOP")
+            with self.assertRaises(SystemExit):
+                cli_main(["set", "spotify", "--client-id", "too short", "--config", str(path), "--no-restart"])
 
     def test_a_saved_gateway_is_not_scanned(self):
         import inspect
