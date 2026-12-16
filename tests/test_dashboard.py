@@ -164,6 +164,20 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("-webkit-overflow-scrolling:touch", css.replace(" ", ""))
         self.assertIn("zoom", js)
         self.assertIn("setPointerCapture", js)
+        self.assertIn("denyFullscreen", js)
+        self.assertNotIn("node.requestFullscreen", js)
+        self.assertNotIn('allow="fullscreen"', js)
+        cam_js = (Path(__file__).resolve().parents[1] / "camera" / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn(".requestFullscreen()", cam_js)
+        self.assertIn("nofullscreen", cam_js)
+        self.assertIn("z-index:40020", (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.css").read_text(encoding="utf-8").replace(" ", ""))
+        self.assertIn("Update now", js)
+        install = (Path(__file__).resolve().parents[1] / "install.sh").read_text(encoding="utf-8")
+        self.assertIn("dalewood-update.service", install)
+        self.assertIn("start --no-block dalewood-update.service", install)
+        updater = (Path(__file__).resolve().parents[1] / "scripts" / "apply-update.sh").read_text(encoding="utf-8")
+        self.assertNotIn("config.json", updater)
+        self.assertIn("dalewood-home-tab update", updater)
         self.assertIn("scroll-down", (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "index.html").read_text(encoding="utf-8"))
 
 
@@ -259,6 +273,39 @@ class ServerTests(unittest.TestCase):
         with urllib.request.urlopen(wake, timeout=5) as res:
             self.assertEqual(res.status, 200)
         self.assertFalse(server_mod._screen["idle_off"])
+
+    def test_version_endpoint_and_detached_update(self):
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.1"
+        try:
+            status, body = self.get("/api/system/version")
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertEqual(data["current"], "1.0.0")
+            self.assertEqual(data["state"], "update-available")
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.0"
+            data = json.loads(self.get("/api/system/version")[1])
+            self.assertEqual(data["state"], "up-to-date")
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
+            data = json.loads(self.get("/api/system/version")[1])
+            self.assertEqual(data["state"], "unknown")
+        finally:
+            os.environ.pop("DALEWOOD_VERSION_FIXTURE", None)
+        with tempfile.TemporaryDirectory() as tmp:
+            flag = Path(tmp) / "started"
+            os.environ["DALEWOOD_UPDATE_FAKE"] = str(flag)
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{self.port}/api/system/update",
+                    data=b"{}",
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as res:
+                    payload = json.loads(res.read())
+                self.assertTrue(payload["ok"])
+                self.assertIn("reload", payload["message"])
+                self.assertEqual(flag.read_text(encoding="utf-8"), "started")
+            finally:
+                os.environ.pop("DALEWOOD_UPDATE_FAKE", None)
 
 
 class BirdyAndGatewayTests(unittest.TestCase):
@@ -401,6 +448,17 @@ class BirdyAndGatewayTests(unittest.TestCase):
                 discover.find_gateway = original
                 os.environ.pop("DALEWOOD_DISCOVER_NOW", None)
             self.assertEqual(called, [])
+
+    def test_version_check_compares_numbers(self):
+        from dashboard import versioncheck
+        self.assertEqual(versioncheck.parse_version("1.0.0"), (1, 0, 0))
+        self.assertIsNone(versioncheck.parse_version("not-a-version"))
+        self.assertEqual(versioncheck.version_state("1.0.0", "1.0.0"), "up-to-date")
+        self.assertEqual(versioncheck.version_state("1.0.0", "1.0.1"), "update-available")
+        self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
+        self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.0")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]

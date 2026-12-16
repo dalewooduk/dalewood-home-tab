@@ -79,6 +79,8 @@ dalewood-home-tab update
 
 Running the install line again does the same thing and also leaves those files alone.
 
+After that install, you can update from the screen: **Settings**, then **About**, then **Update now**. It shows the version on this Pi and whether a newer one is on GitHub. The first time, the button is not there until you run the install line above over SSH. After that, the button does the same update. If it cannot download, the screen says what went wrong and keeps the version you already have.
+
 ## Spotify
 
 Two different things are going on, and only one of them needs a code from you.
@@ -227,6 +229,7 @@ The full-screen window is not one of those two services. Its notes are in `/tmp/
 | Settings will not scroll | Drag a finger up the page. Arrows on the right also move the page. If they are missing, run `dalewood-home-tab update`. |
 | The pointer has vanished | Move the mouse. It is meant to hide when it sits still. |
 | Weather says it is not set up | Settings → the three Ecowitt keys, or the gateway IP. Tap Save. |
+| A camera fills the screen and will not go away | Tap **Exit** at the top right, or the white bar on the left. Filling the screen stays inside the dashboard, so the menu is still there. |
 | A camera is black | Check the password, that the camera is on, and that its picture format is H.264. |
 | Spotify buttons say sign in | Settings → Client ID, Save, then Sign in to Spotify. |
 | No sound | Settings → Bluetooth speaker, or plug in a USB speaker. In the Spotify app, pick **Dalewood Farm**. |

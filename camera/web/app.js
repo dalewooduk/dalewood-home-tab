@@ -1,5 +1,16 @@
 "use strict";
 
+(function blockBrowserFullscreen() {
+  const deny = function () {
+    return Promise.reject(new DOMException("Fullscreen is turned off on this screen.", "NotAllowedError"));
+  };
+  if (Element.prototype.requestFullscreen) Element.prototype.requestFullscreen = deny;
+  if (Element.prototype.webkitRequestFullscreen) Element.prototype.webkitRequestFullscreen = function () {};
+  if (window.HTMLVideoElement && HTMLVideoElement.prototype.webkitEnterFullscreen) {
+    HTMLVideoElement.prototype.webkitEnterFullscreen = function () {};
+  }
+})();
+
 const PORT_HELP = "ISAPI uses the camera web port, usually 80 — the same one you open in a browser. Port 8000 is the Hikvision SDK port for iVMS-4200 and Hik-Connect, and this app does not use it. RTSP is usually 554.";
 
 const state = {
@@ -208,7 +219,7 @@ function gridHTML() {
           <button type="button" data-fs="${esc(c.id)}" title="Full screen">Full screen</button>
           <button type="button" data-send="${esc(c.id)}" title="Send to TV">Send to TV</button>
         </div>
-        <video muted playsinline autoplay data-cam="${esc(c.id)}"></video>
+        <video muted playsinline autoplay disablepictureinpicture controlslist="nofullscreen" data-cam="${esc(c.id)}"></video>
         <div class="state-label">Starting…</div>
         <div class="scrim"><div><div class="cam-name">${esc(c.name)}</div><div class="cam-meta">${esc(c.model || c.host)}</div></div></div>
       </div>
@@ -221,7 +232,9 @@ function gridHTML() {
 function bindGrid() {
   document.getElementById("fs-grid")?.addEventListener("click", () => {
     const grid = document.getElementById("camera-grid");
-    if (grid && grid.requestFullscreen) grid.requestFullscreen().catch(() => {});
+    if (!grid) return;
+    grid.classList.toggle("fill");
+    ensurePageExit(grid.classList.contains("fill") ? grid : null);
   });
   app.querySelectorAll("[data-fs]").forEach((b) => b.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -278,7 +291,7 @@ function singleHTML() {
       </div>
       <div class="video-wrap">
         <span class="badge"><i class="dot wait"></i> <span class="badge-text">${state.profile === "sub" ? "Sub stream" : "Main stream"}</span></span>
-        <video id="stage-video" muted playsinline autoplay></video>
+        <video id="stage-video" muted playsinline autoplay disablepictureinpicture controlslist="nofullscreen"></video>
         <div class="state-label">Starting…</div>
       </div>
       <div class="stage-bar">
@@ -972,11 +985,14 @@ document.addEventListener("keydown", (e) => {
   if ((e.key === "f" || e.key === "F") && !e.repeat) {
     const cam = state.fsCam || (state.view === "single" ? currentCam() : null);
     if (cam) {
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (document.getElementById("fs-root")) closeFullscreen(true);
       else openFullscreen(cam);
     } else {
       const grid = document.getElementById("camera-grid");
-      if (grid) grid.requestFullscreen?.().catch(() => {});
+      if (grid) {
+        grid.classList.toggle("fill");
+        ensurePageExit(grid.classList.contains("fill") ? grid : null);
+      }
     }
     return;
   }
@@ -1043,12 +1059,13 @@ async function openFullscreen(cam) {
   const root = document.createElement("div");
   root.id = "fs-root";
   root.innerHTML = `
-    <video muted playsinline autoplay></video>
+    <video muted playsinline autoplay disablepictureinpicture controlslist="nofullscreen"></video>
+    <button class="fs-stay" type="button" id="fs-exit">Exit</button>
+    <button class="fs-edge" type="button" id="fs-edge" aria-label="Back"></button>
     <div id="fs-overlay">
       <div>
         <div class="fs-title">${esc(cam.name)} · main stream</div>
         <div class="controls">
-          <button class="btn" type="button" id="fs-exit">Exit full screen</button>
           <button class="btn-ghost" type="button" id="fs-send">Send to TV</button>
         </div>
       </div>
@@ -1074,6 +1091,7 @@ async function openFullscreen(cam) {
   root.addEventListener("pointerdown", show);
   show();
   root.querySelector("#fs-exit").addEventListener("click", () => closeFullscreen(true));
+  root.querySelector("#fs-edge").addEventListener("click", () => closeFullscreen(true));
   root.querySelector("#fs-send").addEventListener("click", (e) => openSendMenu(e.currentTarget, cam));
   const joy = root.querySelector("#fs-joy");
   const knob = root.querySelector("#fs-knob");
@@ -1097,6 +1115,12 @@ async function openFullscreen(cam) {
   joy.addEventListener("pointercancel", end);
   root.querySelectorAll("[data-zoom]").forEach((b) => holdButton(b, () => { axis.zoom = Number(b.dataset.zoom); }, () => { axis.zoom = 0; }));
   video.addEventListener("dblclick", () => closeFullscreen(true));
+  let lastFsTap = 0;
+  video.addEventListener("pointerup", () => {
+    const now = Date.now();
+    if (now - lastFsTap < 400) { lastFsTap = 0; closeFullscreen(true); }
+    else lastFsTap = now;
+  });
   api(`/api/cameras/${cam.id}/presets`).then((list) => {
     const box = root.querySelector("#fs-presets");
     if (!box) return;
@@ -1105,15 +1129,21 @@ async function openFullscreen(cam) {
       api(`/api/cameras/${cam.id}/presets/${b.dataset.goto}/goto`, { method: "POST", body: {} }).then(() => toast(`Going to preset ${b.dataset.goto}.`)).catch((err) => toast(err.message));
     }));
   }).catch(() => {});
-  const req = root.requestFullscreen || root.webkitRequestFullscreen;
-  if (req) {
-    try { await req.call(root); }
-    catch (e) {
-      if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
-    }
-  } else if (video.webkitEnterFullscreen) {
-    video.webkitEnterFullscreen();
-  }
+}
+
+function ensurePageExit(host) {
+  document.querySelectorAll("[data-page-exit]").forEach((node) => node.remove());
+  if (!host) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.dataset.pageExit = "1";
+  btn.textContent = "Exit";
+  btn.className = "fs-stay";
+  btn.addEventListener("click", () => {
+    host.classList.remove("fill");
+    btn.remove();
+  });
+  host.appendChild(btn);
 }
 
 function closeFullscreen(exitApi) {
@@ -1135,8 +1165,59 @@ function closeFullscreen(exitApi) {
 }
 
 document.addEventListener("fullscreenchange", () => {
-  if (!document.fullscreenElement && document.getElementById("fs-root")) closeFullscreen(false);
+  const host = document.fullscreenElement;
+  if (host && !host.querySelector("[data-real-exit]")) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.realExit = "1";
+    btn.textContent = "Exit";
+    btn.className = "fs-stay";
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      document.exitFullscreen().catch(() => {});
+      closeFullscreen(false);
+    });
+    host.appendChild(btn);
+  }
+  if (!host && document.getElementById("fs-root")) closeFullscreen(false);
 });
+
+let camEdge = null;
+let camHold = 0;
+window.addEventListener("pointerdown", (event) => {
+  const expanded = document.getElementById("fs-root") || document.querySelector(".grid.fill") || document.fullscreenElement;
+  if (event.clientX <= 72) camEdge = { x: event.clientX, y: event.clientY };
+  if (!expanded) return;
+  if (event.target.closest && event.target.closest("button, input, textarea")) return;
+  const origin = { x: event.clientX, y: event.clientY };
+  clearTimeout(camHold);
+  camHold = setTimeout(() => {
+    document.querySelectorAll(".grid.fill").forEach((node) => node.classList.remove("fill"));
+    document.querySelectorAll("[data-page-exit]").forEach((node) => node.remove());
+    if (document.getElementById("fs-root")) closeFullscreen(true);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }, 700);
+  const cancel = (ev) => {
+    if (Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) > 14) clearTimeout(camHold);
+  };
+  window.addEventListener("pointermove", cancel, true);
+  window.addEventListener("pointerup", () => {
+    clearTimeout(camHold);
+    window.removeEventListener("pointermove", cancel, true);
+  }, { once: true, capture: true });
+}, true);
+window.addEventListener("pointerup", () => { camEdge = null; }, true);
+window.addEventListener("pointermove", (event) => {
+  if (!camEdge) return;
+  if (event.clientX - camEdge.x > 56 && Math.abs(event.clientY - camEdge.y) < 90) {
+    camEdge = null;
+    document.querySelectorAll(".grid.fill").forEach((node) => node.classList.remove("fill"));
+    document.querySelectorAll("[data-page-exit]").forEach((node) => node.remove());
+    if (document.getElementById("fs-root")) closeFullscreen(true);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+}, true);
 
 async function openSendMenu(anchor, cam) {
   document.querySelectorAll(".send-menu").forEach((el) => el.remove());

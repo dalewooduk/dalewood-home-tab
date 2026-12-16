@@ -293,7 +293,7 @@ def install_units(root: Path) -> None:
         home = pwd.getpwnam(user).pw_dir
     except (ImportError, KeyError):
         home = str(Path.home())
-    for name in ("dalewood-home-tab.service", "dalewood-cameras.service"):
+    for name in ("dalewood-home-tab.service", "dalewood-cameras.service", "dalewood-update.service"):
         src = root / "systemd" / name
         if not src.is_file():
             continue
@@ -309,6 +309,21 @@ def install_units(root: Path) -> None:
         if proc.returncode != 0:
             return
     _run(["sudo", "-n", "systemctl", "daemon-reload"], timeout=20)
+
+
+def start_detached_update() -> str:
+    """Start the update outside this process, so a restart cannot cancel it."""
+    fake = os.environ.get("DALEWOOD_UPDATE_FAKE", "").strip()
+    if fake:
+        Path(fake).write_text("started", encoding="utf-8")
+        return "Updating. The screen will reload."
+    if not which("sudo") or not which("systemctl"):
+        raise RuntimeError("Update now works on the Pi. From another computer you can run: dalewood-home-tab update")
+    proc = _run(["sudo", "-n", "systemctl", "start", "--no-block", "dalewood-update.service"], timeout=8)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        raise RuntimeError(detail[-1][:200] if detail else "The update could not be started.")
+    return "Updating. The screen will reload."
 
 
 def restart_services() -> None:

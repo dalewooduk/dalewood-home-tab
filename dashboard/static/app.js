@@ -1,5 +1,14 @@
 /* Dalewood Home Tab. Every control is a button, a link, or a slider, so a mouse works as well as the touch screen. */
 (function () {
+  const denyFullscreen = function () {
+    return Promise.reject(new DOMException("Fullscreen is turned off on this screen.", "NotAllowedError"));
+  };
+  if (Element.prototype.requestFullscreen) Element.prototype.requestFullscreen = denyFullscreen;
+  if (Element.prototype.webkitRequestFullscreen) Element.prototype.webkitRequestFullscreen = function () {};
+  if (window.HTMLVideoElement && HTMLVideoElement.prototype.webkitEnterFullscreen) {
+    HTMLVideoElement.prototype.webkitEnterFullscreen = function () {};
+  }
+
   const ROUTES = ["home", "weather", "cameras", "spotify", "eufy", "birds", "settings", "setup", "bluetooth", "screensaver"];
   const STABLE = new Set(["settings", "setup", "bluetooth", "cameras", "spotify", "eufy", "birds"]);
   const CAM_IMG = ["/assets/yard.jpg", "/assets/barn.jpg", "/assets/cattle.jpg"];
@@ -725,8 +734,8 @@
     const cam = cams[state.camIndex] || cams[0];
     view.className = "";
     const main = state.grid
-      ? `<div class="thumbs" style="display:grid;grid-template-columns:1fr 1fr;height:100%">${cams.map((item, i) => thumb(item, i)).join("")}</div>`
-      : `<div class="stagecam" id="main-stage">${img(camPicture(cam, state.camIndex, "main"), CAM_IMG[state.camIndex % 3], cam.name)}<video id="main-video" autoplay playsinline muted style="display:none"></video><div class="cap">${esc(cam.name || "Camera")}${cam.model ? " · " + esc(cam.model) : ""}</div></div>`;
+      ? `<div class="thumbs cam-picture" style="display:grid;grid-template-columns:1fr 1fr;height:100%">${cams.map((item, i) => thumb(item, i)).join("")}</div>`
+      : `<div class="stagecam cam-picture" id="main-stage">${img(camPicture(cam, state.camIndex, "main"), CAM_IMG[state.camIndex % 3], cam.name)}<video id="main-video" autoplay playsinline muted disablepictureinpicture controlslist="nofullscreen" style="display:none"></video><div class="cap">${esc(cam.name || "Camera")}${cam.model ? " · " + esc(cam.model) : ""}</div></div>`;
     view.innerHTML = `<div class="page">${pageHead("Cameras", "Hikvision PTZ · " + cams.length + " on the network")}
       <div class="campage">
         ${main}
@@ -747,7 +756,7 @@
           <div class="presets">${PRESETS.map((p) => `<button class="pset" type="button" data-act="preset" data-preset="${p.id}">${esc(p.name)}</button>`).join("")}</div>
           <div class="tools">
             <button class="tool" type="button" data-act="snapshot">Snapshot</button>
-            <button class="tool" type="button" data-act="fullscreen">Full screen</button>
+            <button class="tool" type="button" data-act="fullscreen">${document.body.classList.contains("cam-expanded") ? "Exit" : "Fill the screen"}</button>
             <button class="tool" type="button" data-act="grid">${state.grid ? "One camera" : "All cameras"}</button>
           </div>
           <p class="hint">Hold an arrow to move the camera. Let go and it stops. Arrow keys do the same.</p>
@@ -804,7 +813,7 @@
       if (!slot) return;
       document.querySelector("#view .page").hidden = true;
       slot.hidden = false;
-      slot.innerHTML = `<iframe title="Eufy Security" src="${esc(url)}" allow="fullscreen"></iframe>`;
+      slot.innerHTML = `<iframe title="Eufy Security" src="${esc(url)}"></iframe>`;
     };
   }
 
@@ -813,7 +822,7 @@
     const list = (state.birds && state.birds.birds) || [];
     view.className = "scroll";
     if (!state.demo && url) {
-      view.innerHTML = `<div class="framewrap"><iframe title="BirdNET" src="${esc(url)}" allow="fullscreen; autoplay"></iframe></div>`;
+      view.innerHTML = `<div class="framewrap"><iframe title="BirdNET" src="${esc(url)}" allow="autoplay"></iframe></div>`;
       return;
     }
     const latest = list[0];
@@ -881,11 +890,14 @@
           <label class="check"><input type="checkbox" name="screenOffEnabled" ${display.screenOffEnabled ? "checked" : ""}> Turn the screen off overnight</label>
           <p class="hint">Keep the screen on for these pages. Live cameras and Eufy stay on unless you untick them.</p>
           ${AWAKE_SECTIONS.map((name) => `<label class="check"><input type="checkbox" name="keep-${name}" ${keepsScreenOn(name) ? "checked" : ""}> ${name === "eufy" ? "Eufy" : name.charAt(0).toUpperCase() + name.slice(1)}</label>`).join("")}`)}
-        ${card("Wi-Fi, sound and updates", "Wi-Fi details, a Bluetooth speaker, and the button that fetches the latest dashboard.", `
+        ${card("About", "The version on this Pi. Update now fetches the latest dashboard. Your settings and logins stay put.", `
+          <p class="hint" id="about-line">Checking this Pi’s version…</p>
+          <div class="actions"><button class="primary" type="button" id="update-now" data-act="update">Update now</button></div>
+          <p class="hint" id="update-msg"></p>`)}
+        ${card("Wi-Fi and sound", "Wi-Fi details, and a Bluetooth speaker.", `
           <p class="hint" id="wifi-line">Loading this Pi’s network…</p>
           <div class="actions">
             <button class="ghost" type="button" data-go="bluetooth">Bluetooth speaker</button>
-            <button class="primary" type="button" data-act="update">Update Dalewood Home Tab</button>
           </div>
           <div class="fields" style="margin-top:12px">
             ${field("Wi-Fi name to join", "ssid", "")}
@@ -895,6 +907,21 @@
         <div class="actions"><button class="primary" type="submit">Save</button></div>
       </form></div>`;
     loadWifiLine();
+    loadAbout();
+  }
+
+  async function loadAbout() {
+    const line = document.getElementById("about-line");
+    if (!line) return;
+    try {
+      const info = await api("/api/system/version" + qs());
+      const current = info.current || "unknown";
+      if (info.state === "update-available") line.textContent = "This Pi is running " + current + ". An update is available (" + info.latest + ").";
+      else if (info.state === "up-to-date") line.textContent = "This Pi is running " + current + ". It is up to date.";
+      else line.textContent = "This Pi is running " + current + ". " + (info.error || "Could not check for a newer one.");
+    } catch (err) {
+      line.textContent = err.message;
+    }
   }
 
   function card(title, hint, body) {
@@ -1175,6 +1202,75 @@
     });
   }
 
+  function toggleCamExpand(force) {
+    const next = typeof force === "boolean" ? force : !document.body.classList.contains("cam-expanded");
+    document.body.classList.toggle("cam-expanded", next);
+    const exit = document.getElementById("fs-exit");
+    if (exit) {
+      exit.classList.toggle("on", next);
+      exit.setAttribute("aria-hidden", next ? "false" : "true");
+    }
+    document.querySelectorAll("[data-act=fullscreen]").forEach((btn) => { btn.textContent = next ? "Exit" : "Fill the screen"; });
+  }
+
+  function exitCamLayers() {
+    toggleCamExpand(false);
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  }
+
+  function mountRealExit(host) {
+    if (!host || host.querySelector("[data-real-exit]")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.realExit = "1";
+    btn.textContent = "Exit";
+    btn.style.cssText = "position:fixed;top:22px;right:22px;z-index:2147483647;min-width:168px;min-height:88px;border-radius:28px;background:rgba(0,0,0,.55);color:#fff;font:750 32px sans-serif;border:2px solid rgba(255,255,255,.55)";
+    btn.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); exitCamLayers(); });
+    host.appendChild(btn);
+  }
+
+  document.getElementById("fs-exit").addEventListener("click", exitCamLayers);
+  document.addEventListener("fullscreenchange", () => {
+    if (document.fullscreenElement) mountRealExit(document.fullscreenElement);
+  });
+
+  let lastCamTap = 0;
+  view.addEventListener("pointerup", (event) => {
+    if (state.route !== "cameras") return;
+    if (event.target.closest("button, input, a, #fs-exit, #handle")) return;
+    const now = Date.now();
+    if (now - lastCamTap < 400) { lastCamTap = 0; toggleCamExpand(); }
+    else lastCamTap = now;
+  });
+
+  let edgeSwipe = null;
+  let holdExit = 0;
+  window.addEventListener("pointerdown", (event) => {
+    if (event.clientX <= 64) edgeSwipe = { x: event.clientX, y: event.clientY };
+    if (!document.body.classList.contains("cam-expanded") && !document.fullscreenElement) return;
+    if (event.target.closest && event.target.closest("button, input, textarea, #handle, #panel")) return;
+    const origin = { x: event.clientX, y: event.clientY };
+    clearTimeout(holdExit);
+    holdExit = setTimeout(() => exitCamLayers(), 700);
+    const cancelHold = (ev) => {
+      if (ev && Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) > 14) clearTimeout(holdExit);
+    };
+    window.addEventListener("pointermove", cancelHold, true);
+    window.addEventListener("pointerup", () => {
+      clearTimeout(holdExit);
+      window.removeEventListener("pointermove", cancelHold, true);
+    }, { once: true, capture: true });
+  }, true);
+  window.addEventListener("pointerup", () => { edgeSwipe = null; }, true);
+  window.addEventListener("pointermove", (event) => {
+    if (!edgeSwipe) return;
+    if (event.clientX - edgeSwipe.x > 56 && Math.abs(event.clientY - edgeSwipe.y) < 80) {
+      edgeSwipe = null;
+      skipHandleClick = true;
+      exitCamLayers();
+    }
+  }, true);
+
   function onClick(event) {
     const go = event.target.closest("[data-go]");
     const act = event.target.closest("[data-act]");
@@ -1199,11 +1295,7 @@
       if (!cam || !cam.id || state.demo) { toast("Snapshot saves a still from the camera once it is connected."); return; }
       window.open("/cam/api/cameras/" + encodeURIComponent(cam.id) + "/snapshot?profile=main", "_blank");
     }
-    if (name === "fullscreen") {
-      const node = document.getElementById("main-stage") || view;
-      if (document.fullscreenElement) document.exitFullscreen();
-      else node.requestFullscreen && node.requestFullscreen();
-    }
+    if (name === "fullscreen") toggleCamExpand();
     if (name === "grid") { state.grid = !state.grid; state.force = true; applyRoute(); }
     if (name === "pick-cam") { state.camIndex = Number(act.dataset.cam); state.grid = false; state.force = true; applyRoute(); }
     if (name === "transfer") spotifyCommand("transfer", null, act.dataset.device);
@@ -1221,7 +1313,30 @@
       else goLogin();
     }
     if (name === "spotify-logout") api("/api/spotify/logout", { method: "POST", body: {} }).then(() => toast("Signed out of Spotify.")).catch((err) => toast(err.message));
-    if (name === "update") api("/api/system/update", { method: "POST", body: {} }).then((res) => toast(res.message)).catch((err) => toast(err.message));
+    if (name === "update") {
+      if (state.demo) { toast("This is a preview. On the Pi, Update now downloads the latest dashboard."); return; }
+      const msg = document.getElementById("update-msg");
+      const btn = document.getElementById("update-now");
+      if (msg) msg.textContent = "Updating. The screen will reload.";
+      if (btn) btn.disabled = true;
+      api("/api/system/update", { method: "POST", body: {} }).then(() => {
+        const timer = setInterval(() => {
+          api("/api/system/update").then((st) => {
+            if (st.state === "error") {
+              clearInterval(timer);
+              if (btn) btn.disabled = false;
+              if (msg) msg.textContent = st.error || "The update did not finish. This Pi is still on the old version.";
+            } else if (st.state === "ok") {
+              clearInterval(timer);
+              location.reload();
+            }
+          }).catch(() => { setTimeout(() => location.reload(), 1500); });
+        }, 2000);
+      }).catch((err) => {
+        if (btn) btn.disabled = false;
+        if (msg) msg.textContent = err.message;
+      });
+    }
     if (name === "wifi-join") {
       const form = document.getElementById("settings-form");
       const data = new FormData(form);

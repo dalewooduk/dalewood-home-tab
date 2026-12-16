@@ -185,7 +185,7 @@ systemctl enable raspotify >/dev/null 2>&1 || true
 
 say "Letting the dashboard change brightness, Wi-Fi and its own restart, without asking every time"
 cat > /etc/sudoers.d/dalewood-home-tab << EOF
-${TARGET_USER} ALL=(root) NOPASSWD: /bin/systemctl restart dalewood-home-tab.service, /bin/systemctl restart dalewood-cameras.service, /usr/bin/brightnessctl, /usr/bin/nmcli
+${TARGET_USER} ALL=(root) NOPASSWD: /bin/systemctl restart dalewood-home-tab.service, /bin/systemctl restart dalewood-cameras.service, /bin/systemctl start --no-block dalewood-update.service, /usr/bin/systemctl start --no-block dalewood-update.service, /usr/bin/brightnessctl, /usr/bin/nmcli
 EOF
 chmod 440 /etc/sudoers.d/dalewood-home-tab
 if command -v visudo >/dev/null 2>&1; then
@@ -228,6 +228,7 @@ install -m 755 "$DEST/bin/dalewood-home-tab" /usr/local/bin/dalewood-home-tab
 say "Starting the dashboard each time the Pi turns on"
 sed -e "s|@USER@|${TARGET_USER}|g" -e "s|@HOME@|${TARGET_HOME}|g" "$DEST/systemd/dalewood-home-tab.service" > /etc/systemd/system/dalewood-home-tab.service
 sed -e "s|@USER@|${TARGET_USER}|g" -e "s|@HOME@|${TARGET_HOME}|g" "$DEST/systemd/dalewood-cameras.service" > /etc/systemd/system/dalewood-cameras.service
+sed -e "s|@USER@|${TARGET_USER}|g" -e "s|@HOME@|${TARGET_HOME}|g" "$DEST/systemd/dalewood-update.service" > /etc/systemd/system/dalewood-update.service
 systemctl daemon-reload
 systemctl enable --now dalewood-home-tab.service
 if [ "${CAMERA_BUILT:-0}" -eq 1 ]; then
@@ -254,7 +255,7 @@ Comment=Farm dashboard
 Exec=/opt/dalewood-home-tab/kiosk/dalewood-kiosk.sh
 X-GNOME-Autostart-enabled=true
 EOF
-chmod 755 "$DEST/kiosk/dalewood-kiosk.sh" "$DEST/scripts/restart-kiosk.sh" "$DEST/install.sh" "$DEST/uninstall.sh"
+chmod 755 "$DEST/kiosk/dalewood-kiosk.sh" "$DEST/scripts/restart-kiosk.sh" "$DEST/scripts/apply-update.sh" "$DEST/install.sh" "$DEST/uninstall.sh"
 chown -R "$TARGET_USER:$TARGET_USER" "$TARGET_HOME/.config/labwc" "$TARGET_HOME/.config/autostart"
 DALEWOOD_USER="$TARGET_USER" bash "$DEST/scripts/restart-kiosk.sh" || true
 

@@ -288,7 +288,66 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
                 self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.0')")
+                self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
+            finally:
+                browser.close()
+
+    def test_camera_expand_keeps_the_menu_and_an_exit_button(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(has_touch=True, viewport={"width": 1366, "height": 768})
+            page = context.new_page()
+            try:
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1#cameras", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                page.locator("[data-act=fullscreen]").evaluate("el => el.click()")
+                self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                self.assertIsNone(page.evaluate("() => document.fullscreenElement"))
+                self.assertTrue(page.locator("#fs-exit").is_visible())
+                point = self._handle_point(page)
+                self.assertTrue(point["x"] < 80)
+                page.locator("#fs-exit").click()
+                self.assertFalse(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                self.assertFalse(page.locator("#fs-exit").is_visible())
+
+                page.evaluate(
+                    """() => {
+                        const stage = document.querySelector("#main-stage");
+                        stage.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+                        stage.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+                    }"""
+                )
+                self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                page.mouse.move(12, 400)
+                page.mouse.down()
+                page.mouse.move(140, 400, steps=6)
+                page.mouse.up()
+                page.wait_for_timeout(50)
+                self.assertFalse(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                page.evaluate(
+                    """() => {
+                        document.querySelector('#panel').classList.remove('open');
+                        document.querySelector('#scrim').hidden = true;
+                    }"""
+                )
+
+                page.locator("[data-act=fullscreen]").evaluate("el => el.click()")
+                box = page.locator("#main-stage").bounding_box()
+                page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
+                page.mouse.down()
+                page.wait_for_timeout(850)
+                self.assertFalse(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                page.mouse.up()
+
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1#eufy", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                allow = page.locator("iframe").get_attribute("allow") or ""
+                self.assertNotIn("fullscreen", allow)
+                self._handle_point(page)
             finally:
                 browser.close()
 

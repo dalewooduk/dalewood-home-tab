@@ -1,0 +1,9 @@
+[Unit]
+Description=Dalewood Home Tab update
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=DALEWOOD_USER=@USER@
+ExecStart=/opt/dalewood-home-tab/scripts/apply-update.sh
+Nice=10

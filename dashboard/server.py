@@ -20,7 +20,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, birds, demo, discover, hostops, images, photos, spotify_api, weather
+from . import __version__, birds, demo, discover, hostops, images, photos, spotify_api, versioncheck, weather
 from .configstore import Store, config_path_from_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -130,6 +130,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/system/wake": self._wake,
                 "/api/system/blank": self._blank,
                 "/api/system/update": self._update,
+                "/api/system/version": self._version,
                 "/api/bluetooth": self._bluetooth,
                 "/api/bluetooth/scan": self._bluetooth_scan,
                 "/api/bluetooth/use": self._bluetooth_use,
@@ -504,13 +505,32 @@ class Handler(BaseHTTPRequestHandler):
         worked = _blank_screen()
         self._send(200, {"ok": True, "backlight": worked})
 
-    def _update(self, query: dict) -> None:
+    def _version(self, query: dict) -> None:
+        current = versioncheck.read_local_version(ROOT) or __version__
+        if self._demo(query):
+            self._send(200, {"current": current, "latest": current, "state": "up-to-date", "error": ""})
+            return
+        latest = ""
+        error = ""
         try:
-            message = hostops.git_update(ROOT)
+            latest = versioncheck.fetch_remote_version(timeout=6).strip()
+        except Exception:
+            error = "Could not check for a newer version. The Pi may be offline."
+        state = versioncheck.version_state(current, latest)
+        self._send(200, {"current": current, "latest": latest, "state": state, "error": error})
+
+    def _update(self, query: dict) -> None:
+        if self.command == "GET":
+            self._send(200, _update_status())
+            return
+        if self._demo(query):
+            self._send(200, {"ok": True, "message": "This is a preview. On the Pi, Update now downloads the latest dashboard."})
+            return
+        try:
+            message = hostops.start_detached_update()
         except Exception as exc:  # noqa: BLE001
             self._send(400, {"error": _plain(exc)})
             return
-        threading.Thread(target=_restart_soon, daemon=True).start()
         self._send(200, {"ok": True, "message": message})
 
     def _bluetooth(self, query: dict) -> None:
@@ -1053,6 +1073,14 @@ def _can_frame(url: str) -> dict:
     return result
 
 
-def _restart_soon() -> None:
-    time.sleep(1)
-    hostops.restart_services()
+def _update_status() -> dict:
+    path = Path("/var/lib/dalewood-home-tab/update-status.json")
+    if not path.is_file():
+        return {"state": "idle", "error": ""}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"state": "idle", "error": ""}
+    if not isinstance(data, dict):
+        return {"state": "idle", "error": ""}
+    return {"state": str(data.get("state") or "idle"), "error": str(data.get("error") or "")[:200]}
