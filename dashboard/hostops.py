@@ -6,6 +6,7 @@ sends is passed to a shell.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import socket
@@ -245,6 +246,36 @@ def git_update(root: Path) -> str:
         if built.returncode != 0:
             raise RuntimeError("The new dashboard downloaded, but the camera program did not rebuild. Try the installer again.")
     return "Update downloaded. The dashboard will restart in a moment."
+
+
+def install_units(root: Path) -> None:
+    """Copy the service files into place. Needs passwordless sudo, which the installer sets up."""
+    if not which("systemctl") or not which("sudo"):
+        return
+    user = os.environ.get("SUDO_USER") or os.environ.get("USER") or ""
+    if not user or user == "root":
+        return
+    try:
+        import pwd
+        home = pwd.getpwnam(user).pw_dir
+    except (ImportError, KeyError):
+        home = str(Path.home())
+    for name in ("dalewood-home-tab.service", "dalewood-cameras.service"):
+        src = root / "systemd" / name
+        if not src.is_file():
+            continue
+        text = src.read_text(encoding="utf-8").replace("@USER@", user).replace("@HOME@", home)
+        proc = subprocess.run(
+            ["sudo", "-n", "tee", f"/etc/systemd/system/{name}"],
+            input=text,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return
+    _run(["sudo", "-n", "systemctl", "daemon-reload"], timeout=20)
 
 
 def restart_services() -> None:

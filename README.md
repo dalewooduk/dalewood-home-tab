@@ -168,11 +168,50 @@ That stops the dashboard and removes the program. Your settings, camera password
 - Add `--forget-logins` to forget the Eufy login.
 - Add `--remove-speaker` to remove the Spotify speaker program too.
 
+## If the Pi is too slow to use
+
+This dashboard is made for a Pi 5 with 1 GB of memory. If the screen ignores touch and you cannot type over SSH, the Pi has run out of memory and is stuck swapping.
+
+1. Pull the power, wait ten seconds, and plug it back in.
+2. As soon as you can sign in from another computer (you have about half a minute), stop the dashboard before it fills the memory again:
+
+```bash
+sudo systemctl stop dalewood-home-tab.service dalewood-cameras.service
+sudo pkill -u dalewoodpi -f 'kiosk/dalewood-kiosk.sh' || true
+sudo pkill -u dalewoodpi -f 'dalewood-home-tab/chromium' || true
+rm -f /home/dalewoodpi/.config/dalewood-home-tab/chromium/SingletonLock \
+      /home/dalewoodpi/.config/dalewood-home-tab/chromium/SingletonCookie \
+      /home/dalewoodpi/.config/dalewood-home-tab/chromium/SingletonSocket
+```
+
+3. Install the update. This is the command to use the first time, because it also turns on compressed memory and the new limits. Your settings and logins are kept:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dalewooduk/dalewood-home-tab/main/install.sh | bash
+```
+
+4. If the screen does not come back, type `sudo reboot`.
+
+After that, later updates are:
+
+```bash
+dalewood-home-tab update
+```
+
+If it is still unwell, this one line shows the recent messages:
+
+```bash
+journalctl -u dalewood-home-tab -u dalewood-cameras -n 80 --no-pager
+```
+
+The full-screen window is not one of those two services. Its notes are in `/tmp/dalewood-kiosk.log`. To see what is using the memory: `ps -eo pid,rss,cmd --sort=-rss | head`.
+
 ## If something is wrong
 
 | What you see | What to try |
 | --- | --- |
 | The screen is black after a reboot | Wait a minute. Then press a key or move the mouse. If it stays black, power the Pi off and on. |
+| Touch does nothing and SSH is slow | The Pi has run out of memory. Follow **If the Pi is too slow to use** above. |
 | The menu will not open | Click the white bar at the left edge, or move the mouse onto it. It is not a swipe. |
 | The pointer has vanished | Move the mouse. It is meant to hide when it sits still. |
 | Weather says it is not set up | Settings → the three Ecowitt keys, or the gateway IP. Tap Save. |

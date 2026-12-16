@@ -118,7 +118,7 @@
     return ROUTES.includes(hash) ? hash : "home";
   }
 
-  const PREVIEW_MS = 45000;
+  const PREVIEW_MS = 60000;
   const BIRD_MS = 20000;
 
   function fit() {
@@ -524,6 +524,13 @@
       </section></div></div>`;
   }
 
+  function unloadHeavy() {
+    document.querySelectorAll("#view iframe").forEach((frame) => {
+      frame.src = "about:blank";
+      frame.remove();
+    });
+  }
+
   function renderEufy() {
     view.className = "";
     const url = (state.config && state.config.eufy && state.config.eufy.url) || "https://mysecurity.eufylife.com";
@@ -531,18 +538,16 @@
       view.innerHTML = `<div class="framewrap"><iframe title="Eufy Security" src="/demo/eufy.html"></iframe></div>`;
       return;
     }
-    view.innerHTML = `<div class="page"><div class="frame-fallback glass"><h2>Eufy Security</h2><p id="eufy-msg">Checking whether the Eufy website can sit inside this page…</p><button class="go" type="button" id="open-eufy">Open Eufy Security</button></div></div>`;
-    document.getElementById("open-eufy").onclick = () => { location.href = url; };
-    api("/api/frame-check?url=" + encodeURIComponent(url)).then((check) => {
-      if (state.route !== "eufy") return;
-      if (check.embed) {
-        view.innerHTML = `<div class="framewrap"><iframe title="Eufy Security" src="${esc(url)}" allow="fullscreen; autoplay"></iframe></div>`;
-      } else {
-        const msg = document.getElementById("eufy-msg");
-        if (msg) msg.textContent = check.reason || "Opening the Eufy website. The menu stays on the left.";
-        location.href = url;
-      }
-    }).catch(() => { location.href = url; });
+    // The real Eufy site is only created while this page is open, and only after
+    // Open is tapped. Leaving the page removes it. It is not loaded on the home screen.
+    view.innerHTML = `<div class="page"><div class="frame-fallback glass"><h2>Eufy Security</h2><p>Eufy stays closed until you open it, so this Pi has memory left for the rest of the farm screen.</p><button class="go" type="button" id="open-eufy">Open Eufy Security</button></div><div class="framewrap" id="eufy-slot" hidden></div>`;
+    document.getElementById("open-eufy").onclick = () => {
+      const slot = document.getElementById("eufy-slot");
+      if (!slot) return;
+      document.querySelector("#view .page").hidden = true;
+      slot.hidden = false;
+      slot.innerHTML = `<iframe title="Eufy Security" src="${esc(url)}" allow="fullscreen"></iframe>`;
+    };
   }
 
   function renderBirds() {
@@ -719,7 +724,9 @@
   }
 
   function applyRoute() {
-    state.route = currentRoute();
+    const next = currentRoute();
+    if (state.route && state.route !== next && (state.route === "eufy" || state.route === "birds")) unloadHeavy();
+    state.route = next;
     const showSaver = state.route === "screensaver";
     saver.hidden = !showSaver;
     view.hidden = showSaver;
@@ -1111,7 +1118,10 @@
     api("/api/birds").then((data) => {
       state.birds = data;
       paintPanel();
-      if (state.route === "home" || state.route === "birds") {
+      if (state.route === "home") {
+        state.force = true;
+        applyRoute();
+      } else if (state.route === "birds" && !document.querySelector("#view iframe")) {
         state.force = true;
         applyRoute();
       }

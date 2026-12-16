@@ -270,14 +270,19 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "Could not take a snapshot. "+controlErr(err))
 		return
 	}
-	dir := filepath.Join(s.dataDir(), "snapshots")
-	_ = os.MkdirAll(dir, 0o755)
-	file := filepath.Join(dir, safeName(cam.Name)+"-"+time.Now().Format("20060102-150405")+".jpg")
-	_ = os.WriteFile(file, jpg, 0o644)
+	// Home-screen stills pass nosave=1 so a 1 GB Pi is not filling its card
+	// with a new full-size JPEG every minute. A deliberate snapshot still saves.
+	if r.URL.Query().Get("nosave") != "1" {
+		dir := filepath.Join(s.dataDir(), "snapshots")
+		_ = os.MkdirAll(dir, 0o755)
+		file := filepath.Join(dir, safeName(cam.Name)+"-"+time.Now().Format("20060102-150405")+".jpg")
+		_ = os.WriteFile(file, jpg, 0o644)
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(file)))
+		w.Header().Set("X-Saved-Path", file)
+	}
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(file)))
-	w.Header().Set("X-Saved-Path", file)
 	_, _ = w.Write(jpg)
+	return
 }
 
 func (s *Server) startRec(w http.ResponseWriter, r *http.Request) {

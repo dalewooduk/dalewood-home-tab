@@ -14,13 +14,15 @@ import socket
 import subprocess
 import time
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 _MAC = re.compile(r"([0-9a-f]{2}[:-]){5}[0-9a-f]{2}", re.I)
 _IP = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 
 _cache: dict[str, tuple[float, str]] = {}
 CACHE_SECONDS = 600
+# Never open more than this many probes at once. A wider search can stall the Pi.
+MAX_WORKERS = 16
 
 
 def norm_mac(text: str) -> str:
@@ -121,12 +123,16 @@ def local_addresses() -> list[str]:
     return found
 
 
-def scan_lan(timeout: float = 0.45, budget: float = 4.0) -> str:
-    """Return the first gateway found on the local network, or ""."""
+def scan_lan(timeout: float = 0.3, budget: float = 2.5) -> str:
+    """One short look around the local network. At most MAX_WORKERS probes at once.
+
+    This must not be called from a web request. It returns as soon as the time
+    budget ends and does not wait for the rest of the subnet.
+    """
     addresses = local_addresses()
     if not addresses:
         return ""
-    hosts = []
+    hosts: list[str] = []
     for ip in addresses:
         for host in hosts_on_same_lan(ip):
             if host not in hosts:
@@ -134,23 +140,34 @@ def scan_lan(timeout: float = 0.45, budget: float = 4.0) -> str:
     if not hosts:
         return ""
     deadline = time.time() + budget
-    with ThreadPoolExecutor(max_workers=32) as pool:
-        futures = {pool.submit(probe_gateway, host, timeout): host for host in hosts}
-        try:
-            for future in as_completed(futures, timeout=budget):
-                if time.time() > deadline:
-                    break
+    pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+    inflight: dict = {}
+    index = 0
+    found = ""
+    try:
+        while time.time() < deadline and not found:
+            while index < len(hosts) and len(inflight) < MAX_WORKERS and time.time() < deadline:
+                host = hosts[index]
+                index += 1
+                inflight[pool.submit(probe_gateway, host, timeout)] = host
+            if not inflight:
+                break
+            done, _pending = wait(set(inflight), timeout=0.35, return_when=FIRST_COMPLETED)
+            if not done:
+                continue
+            for future in done:
+                host = inflight.pop(future)
                 try:
                     if future.result():
-                        return futures[future]
+                        found = host
+                        break
                 except Exception:
                     continue
-        except TimeoutError:
-            # as_completed raises TimeoutError when the budget expires.
-            pass
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
-    return ""
+    finally:
+        for future in list(inflight):
+            future.cancel()
+        pool.shutdown(wait=False, cancel_futures=True)
+    return found
 
 
 def find_gateway(mac: str = "", hint_ip: str = "", *, use_cache: bool = True) -> str:

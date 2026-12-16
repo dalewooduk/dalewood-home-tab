@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 from .configstore import Store
 from .discover import norm_mac
-from .hostops import git_update, restart_services
+from .hostops import git_update, install_units, restart_services
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -76,10 +77,18 @@ def set_weather(*, api_key: str, mac: str, app_key: str = "", gateway: str = "",
     return target
 
 
+def restart_kiosk(root: Path) -> None:
+    script = root / "scripts" / "restart-kiosk.sh"
+    if script.is_file():
+        subprocess.run(["bash", str(script)], check=False)
+
+
 def do_update(root: Path = ROOT) -> str:
     """Download the latest dashboard and restart it. Settings are not opened."""
     message = git_update(root)
+    install_units(root)
     restart_services()
+    restart_kiosk(root)
     return message
 
 

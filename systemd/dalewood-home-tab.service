@@ -2,6 +2,8 @@
 Description=Dalewood Home Tab
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=180
+StartLimitBurst=4
 
 [Service]
 Type=simple
@@ -13,7 +15,12 @@ Environment=DALEWOOD_PORT=8090
 Environment=DALEWOOD_CONFIG=@HOME@/.config/dalewood-home-tab/config.json
 ExecStart=/usr/bin/python3 -m dashboard
 Restart=on-failure
-RestartSec=3
+RestartSec=10
+Nice=10
+CPUQuota=20%
+MemoryHigh=160M
+MemoryMax=240M
+OOMScoreAdjust=200
 
 [Install]
 WantedBy=multi-user.target

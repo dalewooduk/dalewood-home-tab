@@ -33,6 +33,7 @@ class SidebarBrowserTests(unittest.TestCase):
         env = os.environ.copy()
         env["DALEWOOD_CONFIG"] = str(Path(cls.tmp.name) / "config.json")
         env["DALEWOOD_PORT"] = str(cls.port)
+        env["DALEWOOD_NO_DISCOVER"] = "1"
         cls.proc = subprocess.Popen(
             [sys.executable, "-m", "dashboard"],
             cwd=str(ROOT),
@@ -180,6 +181,12 @@ class SidebarBrowserTests(unittest.TestCase):
         page.touchscreen.tap(point["x"], point["y"])
         page.wait_for_timeout(150)
         self.assertTrue(self._panel_open(page), "a touch on the tab should open the menu")
+        weather = page.locator('#panel [data-go="weather"]').bounding_box()
+        self.assertIsNotNone(weather)
+        page.touchscreen.tap(weather["x"] + weather["width"] / 2, weather["y"] + weather["height"] / 2)
+        page.wait_for_timeout(250)
+        self.assertIn("weather", page.evaluate("() => location.hash"))
+        self.assertFalse(self._panel_open(page), "tapping Weather should open that page")
 
     def _close_panel(self, page):
         if not self._panel_open(page):

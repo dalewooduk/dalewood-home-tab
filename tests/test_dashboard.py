@@ -139,16 +139,24 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("/usr/local/bin/dalewood-home-tab", install)
         self.assertNotIn("--incognito", kiosk)
         self.assertNotIn("--guest", kiosk)
+        self.assertNotIn("--ozone-platform", kiosk)
+        self.assertNotIn("UseOzonePlatform", kiosk)
         self.assertIn(".config/dalewood-home-tab/chromium", kiosk)
-        self.assertIn("--ozone-platform=wayland", kiosk)
         self.assertIn("--touch-events=enabled", kiosk)
+        self.assertIn("--renderer-process-limit=2", kiosk)
+        self.assertIn("SingletonLock", kiosk)
+        self.assertIn("oom_score_adj", kiosk)
+        self.assertIn("zram", install)
+        self.assertIn("MemoryMax", (root / "systemd" / "dalewood-home-tab.service").read_text(encoding="utf-8"))
         self.assertIn("config.json", cli)
         self.assertIn("chromium", cli)
 
     def test_home_stills_and_bird_poll_are_light(self):
         js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
-        self.assertIn("PREVIEW_MS = 45000", js)
+        self.assertIn("PREVIEW_MS = 60000", js)
+        self.assertIn("unloadHeavy", js)
+        self.assertIn("Open Eufy Security", js)
         self.assertIn("BIRD_MS = 20000", js)
         self.assertIn("/api/cameras/preview/", js)
         self.assertIn("Camera offline", js)
@@ -301,6 +309,49 @@ class BirdyAndGatewayTests(unittest.TestCase):
             self.assertEqual(saved["ecowitt"]["mac"], "AA:BB:CC:DD:EE:FF")
             self.assertEqual(saved["ecowitt"]["applicationKey"], "example-app-key")
             self.assertEqual(saved["placeName"], "Dalewood Farm")
+
+    def test_a_saved_gateway_is_not_scanned(self):
+        import inspect
+
+        self.assertLessEqual(discover.MAX_WORKERS, 16)
+        body = inspect.getsource(server_mod._load_weather)
+        self.assertNotIn("find_gateway", body)
+        self.assertNotIn("scan_lan", body)
+        self.assertIn("nosave=1", (Path(__file__).resolve().parents[1] / "dashboard" / "server.py").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "config.json")
+            store.save({"ecowitt": {"gatewayIp": "192.168.1.50"}})
+            server_mod._store = store
+            called = []
+            original = discover.find_gateway
+
+            def boom(*_args, **_kwargs):
+                called.append(True)
+                return "10.1.1.1"
+
+            discover.find_gateway = boom
+            os.environ["DALEWOOD_DISCOVER_NOW"] = "1"
+            try:
+                server_mod._discover_once()
+            finally:
+                discover.find_gateway = original
+                os.environ.pop("DALEWOOD_DISCOVER_NOW", None)
+            self.assertEqual(called, [])
+
+    def test_screensaver_pictures_are_shrunk(self):
+        from dashboard import images
+
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed in this check")
+        big = io.BytesIO()
+        Image.new("RGB", (4000, 3000), (20, 40, 60)).save(big, "JPEG", quality=90)
+        small = images.shrink_jpeg(big.getvalue(), max_w=1280, max_h=800, quality=80)
+        self.assertLess(len(small), len(big.getvalue()))
+        opened = Image.open(io.BytesIO(small))
+        self.assertLessEqual(opened.size[0], 1280)
+        self.assertLessEqual(opened.size[1], 800)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, birds, demo, discover, hostops, photos, spotify_api, weather
+from . import __version__, birds, demo, discover, hostops, images, photos, spotify_api, weather
 from .configstore import Store, config_path_from_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,8 +37,10 @@ _frame_cache: dict[str, tuple[float, dict]] = {}
 _screen = {"forced_off": False, "woken": False, "saved": 80}
 _preview_lock = threading.Lock()
 _previews: dict[str, dict] = {}
-PREVIEW_MAX_AGE = 45
+PREVIEW_MAX_AGE = 60
+_preview_flight: dict[str, threading.Event] = {}
 _bird_cache: dict = {"at": 0.0, "payload": None}
+_bird_lock = threading.Lock()
 
 
 def main() -> None:
@@ -51,6 +53,8 @@ def main() -> None:
     threading.Thread(target=_camera_sync_loop, name="camera-sync", daemon=True).start()
     threading.Thread(target=_schedule_loop, name="screen-schedule", daemon=True).start()
     threading.Thread(target=_sample_loop, name="weather-sample", daemon=True).start()
+    if os.environ.get("DALEWOOD_NO_DISCOVER") != "1":
+        threading.Thread(target=_discover_once, name="gateway-discover", daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"Dalewood Home Tab is ready at http://127.0.0.1:{port}")
     print(f"Settings file: {path}")
@@ -97,6 +101,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path.startswith("/media/local/"):
                 self._local_photo(urllib.parse.unquote(path[len("/media/local/") :]))
+                return
+            if path.startswith("/media/sized/drive/"):
+                self._drive_photo(urllib.parse.unquote(path[len("/media/sized/drive/") :].split("?")[0]))
                 return
             if path.startswith("/api/cameras/preview/"):
                 self._camera_preview(urllib.parse.unquote(path[len("/api/cameras/preview/") :].split("?")[0]), query)
@@ -266,16 +273,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         now = time.time()
         cached = _bird_cache.get("payload")
-        if cached and now - float(_bird_cache.get("at") or 0) < 15:
+        if cached and now - float(_bird_cache.get("at") or 0) < 20:
             self._send(200, cached)
             return
-        cfg = _store.snapshot()
-        url = (cfg.get("birdnet") or {}).get("url") or ""
-        found, today, error = birds.fetch_recent(url)
-        payload = {"ok": bool(found), "birds": found, "today": today, "error": error}
-        _bird_cache["at"] = now
-        _bird_cache["payload"] = payload
-        self._send(200, payload)
+        if not _bird_lock.acquire(blocking=False):
+            self._send(200, cached or {"ok": False, "birds": [], "today": None, "error": ""})
+            return
+        try:
+            cfg = _store.snapshot()
+            url = (cfg.get("birdnet") or {}).get("url") or ""
+            found, today, error = birds.fetch_recent(url)
+            payload = {"ok": bool(found), "birds": found, "today": today, "error": error}
+            _bird_cache["at"] = time.time()
+            _bird_cache["payload"] = payload
+            self._send(200, payload)
+        finally:
+            _bird_lock.release()
 
     def _camera_preview(self, cam_id: str, query: dict) -> None:
         """A still from the lighter sub stream. Refreshed about once a minute."""
@@ -292,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, max-age=50")
         self.send_header("X-Updated", stamp)
         self.end_headers()
         self.wfile.write(data)
@@ -417,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
                     items.append(
                         {
                             "id": ident,
-                            "url": f"https://drive.google.com/thumbnail?id={urllib.parse.quote(ident)}&sz=w1920",
+                            "url": "/media/sized/drive/" + urllib.parse.quote(ident),
                             "title": "",
                         }
                     )
@@ -530,7 +543,40 @@ class Handler(BaseHTTPRequestHandler):
         if not str(path).startswith(str(directory.resolve())) or not path.is_file():
             self._send(404, {"error": "That picture is not on this Pi."})
             return
-        self._file(path, cache="public, max-age=300")
+        self._jpeg_bytes(images.shrink_jpeg(path.read_bytes()))
+
+    def _jpeg_bytes(self, data: bytes) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _drive_photo(self, file_id: str) -> None:
+        if not file_id or "/" in file_id or len(file_id) > 80:
+            self._send(404, {"error": "That picture is not available."})
+            return
+        cache = _photo_cache / "drive"
+        cache.mkdir(parents=True, exist_ok=True)
+        dest = cache / (file_id + ".jpg")
+        if dest.is_file() and dest.stat().st_size > 0:
+            self._jpeg_bytes(dest.read_bytes())
+            return
+        url = "https://drive.google.com/thumbnail?id=" + urllib.parse.quote(file_id) + "&sz=w1280"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "DalewoodHomeTab/1.0"})
+            with urllib.request.urlopen(req, timeout=12) as res:
+                raw = res.read(8_000_000)
+        except Exception:
+            self._send(502, {"error": "That Drive picture could not be fetched."})
+            return
+        jpeg = images.shrink_jpeg(raw, max_w=1280, max_h=800, quality=80)
+        try:
+            dest.write_bytes(jpeg)
+        except OSError:
+            pass
+        self._jpeg_bytes(jpeg)
 
     def _redirect(self, url: str) -> None:
         self.send_response(302)
@@ -656,32 +702,70 @@ def _spotify_access() -> str:
     return token.get("access_token") or ""
 
 
+def _jpeg_from(url: str, timeout: float) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "DalewoodHomeTab/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        data = res.read(2_000_000)
+    if data[:2] == b"\xff\xd8":
+        return data
+    return b""
+
+
+def _fetch_still(cam_id: str) -> bytes:
+    """One still. Prefer a frame go2rtc already has, then a single camera snapshot."""
+    name = urllib.parse.quote("cam_" + cam_id + "_sub")
+    try:
+        data = _jpeg_from(f"http://127.0.0.1:1984/api/frame.jpeg?src={name}", 3)
+        if data:
+            return data
+    except Exception:
+        pass
+    try:
+        return _jpeg_from(
+            CAMERA_ORIGIN.rstrip("/") + "/api/cameras/" + urllib.parse.quote(cam_id) + "/snapshot?profile=sub&nosave=1",
+            6,
+        )
+    except Exception:
+        return b""
+
+
 def _preview_still(cam_id: str, force: bool = False) -> dict:
     now = time.time()
     with _preview_lock:
         cached = _previews.get(cam_id)
-        if cached and cached.get("ok") and not force and now - cached["at"] < PREVIEW_MAX_AGE:
+        min_age = 20 if force else PREVIEW_MAX_AGE
+        if cached and cached.get("ok") and now - cached["at"] < min_age:
             return cached
-    url = CAMERA_ORIGIN.rstrip("/") + "/api/cameras/" + urllib.parse.quote(cam_id) + "/snapshot?profile=sub"
+        event = _preview_flight.get(cam_id)
+        if event is not None:
+            owner = False
+        else:
+            event = threading.Event()
+            _preview_flight[cam_id] = event
+            owner = True
+    if not owner:
+        event.wait(8)
+        with _preview_lock:
+            return _previews.get(cam_id) or {"bytes": b"", "at": now, "ok": False}
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "DalewoodHomeTab/1.0"})
-        with urllib.request.urlopen(req, timeout=8) as res:
-            data = res.read()
-            ctype = res.headers.get("Content-Type", "")
-        if data[:2] == b"\xff\xd8" or "image" in ctype:
-            shot = {"bytes": data, "at": now, "ok": True}
+        data = _fetch_still(cam_id)
+        if data:
+            data = images.shrink_jpeg(data, max_w=640, max_h=360, quality=75)
+            shot = {"bytes": data, "at": time.time(), "ok": True}
+        else:
             with _preview_lock:
-                _previews[cam_id] = shot
-            return shot
-    except Exception:
-        pass
-    with _preview_lock:
-        previous = _previews.get(cam_id)
-        if previous and previous.get("bytes"):
-            return previous
-        shot = {"bytes": b"", "at": now, "ok": False}
-        _previews[cam_id] = shot
+                previous = _previews.get(cam_id)
+            if previous and previous.get("bytes"):
+                shot = previous
+            else:
+                shot = {"bytes": b"", "at": time.time(), "ok": False}
+        with _preview_lock:
+            _previews[cam_id] = shot
         return shot
+    finally:
+        with _preview_lock:
+            event.set()
+            _preview_flight.pop(cam_id, None)
 
 
 def _load_weather(cfg: dict) -> dict:
@@ -691,19 +775,8 @@ def _load_weather(cfg: dict) -> dict:
     station = None
     history = _read_history()
     error = ""
+    # Never search the network here. A background task does that once and saves the address.
     gateway = (eco.get("gatewayIp") or "").strip()
-    # The gateway on the Wi-Fi needs no keys. Cloud is the fallback.
-    if not gateway or not discover.probe_gateway(gateway, 1.2):
-        found = discover.find_gateway(eco.get("mac") or "", gateway)
-        if found:
-            gateway = found
-            if found != (eco.get("gatewayIp") or ""):
-                try:
-                    _store.save({"ecowitt": {"gatewayIp": found}})
-                except Exception:
-                    pass
-        else:
-            gateway = ""
     if gateway:
         try:
             station = weather.fetch_gateway(gateway)
@@ -757,6 +830,24 @@ def _append_sample(temp: float) -> None:
     _history_path.parent.mkdir(parents=True, exist_ok=True)
     _history_path.write_text(json.dumps(rows), encoding="utf-8")
     os.chmod(_history_path, 0o600)
+
+
+def _discover_once() -> None:
+    """Look for the gateway once, in the background, then stop.
+
+    If Settings already has a gateway address, do nothing. A scan is never
+    started from a page request.
+    """
+    time.sleep(0 if os.environ.get("DALEWOOD_DISCOVER_NOW") == "1" else 20)
+    try:
+        eco = (_store.snapshot().get("ecowitt") or {})
+        if (eco.get("gatewayIp") or "").strip():
+            return
+        found = discover.find_gateway(eco.get("mac") or "", "")
+        if found:
+            _store.save({"ecowitt": {"gatewayIp": found}})
+    except Exception:
+        return
 
 
 def _sample_loop() -> None:

@@ -49,6 +49,12 @@ fi
 
 say() { echo ""; echo "== $*"; }
 
+say "Closing the old dashboard window so this Pi has memory free"
+pkill -u "$TARGET_USER" -f 'kiosk/dalewood-kiosk.sh' 2>/dev/null || true
+pkill -u "$TARGET_USER" -f 'dalewood-home-tab/chromium' 2>/dev/null || true
+profile="$TARGET_HOME/.config/dalewood-home-tab/chromium"
+rm -f "$profile/SingletonLock" "$profile/SingletonCookie" "$profile/SingletonSocket"
+
 say "Checking this is a Raspberry Pi 5"
 model="$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || true)"
 echo "This computer says: ${model:-unknown}"
@@ -81,7 +87,7 @@ say "Installing the small set of programs the dashboard needs"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 packages=(
-  python3 ca-certificates curl git unzip
+  python3 python3-pil ca-certificates curl git unzip
   bluez bluetooth
   brightnessctl
   wlr-randr
@@ -97,6 +103,18 @@ else
   echo "The dashboard files will still be installed, but the full-screen window needs Chromium."
 fi
 apt-get install -y --no-install-recommends "${packages[@]}"
+if apt-cache show zram-tools >/dev/null 2>&1; then
+  apt-get install -y --no-install-recommends zram-tools || true
+fi
+
+say "Adding compressed memory, so a 1 GB Pi has room to breathe"
+if [ -f /etc/default/zramswap ] || [ -d /usr/share/doc/zram-tools ]; then
+  printf '%s\n' 'ALGO=lz4' 'SIZE=1024' 'PRIORITY=100' > /etc/default/zramswap
+  systemctl enable zramswap >/dev/null 2>&1 || true
+  systemctl restart zramswap >/dev/null 2>&1 || true
+fi
+printf '%s\n' 'vm.swappiness=100' 'vm.page-cluster=0' > /etc/sysctl.d/99-dalewood-memory.conf
+sysctl -p /etc/sysctl.d/99-dalewood-memory.conf >/dev/null 2>&1 || true
 
 say "Turning off the Pi's own screen blanking, so the farm slideshow can show instead"
 if command -v raspi-config >/dev/null 2>&1; then
@@ -236,8 +254,9 @@ Comment=Farm dashboard
 Exec=/opt/dalewood-home-tab/kiosk/dalewood-kiosk.sh
 X-GNOME-Autostart-enabled=true
 EOF
-chmod 755 "$DEST/kiosk/dalewood-kiosk.sh" "$DEST/install.sh" "$DEST/uninstall.sh"
+chmod 755 "$DEST/kiosk/dalewood-kiosk.sh" "$DEST/scripts/restart-kiosk.sh" "$DEST/install.sh" "$DEST/uninstall.sh"
 chown -R "$TARGET_USER:$TARGET_USER" "$TARGET_HOME/.config/labwc" "$TARGET_HOME/.config/autostart"
+DALEWOOD_USER="$TARGET_USER" bash "$DEST/scripts/restart-kiosk.sh" || true
 
 say "Dalewood Home Tab is installed"
 echo "What to do next:"
