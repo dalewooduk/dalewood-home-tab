@@ -233,6 +233,61 @@ func TestPasswordIsNotPutInRTSPPathUnencoded(t *testing.T) {
 	}
 }
 
+func TestDayNightKeepsTimingAndFallsBackToISPMode(t *testing.T) {
+	farm := mock.Demo()
+	if err := farm.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(farm.Close)
+	yard := farm.ByName("Yard Dome")
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	c := &Client{Host: yard.Host(), HTTPPort: yard.Port(), Username: "admin", Password: "farm-demo"}
+
+	mode, err := c.DayNight(ctx, 1)
+	if err != nil || mode != "auto" {
+		t.Fatalf("mode %q %v", mode, err)
+	}
+	if err := c.SetDayNight(ctx, 1, "day"); err != nil {
+		t.Fatal(err)
+	}
+	sent, ok := yard.LastAuthed("PUT", "/ISAPI/Image/channels/1/IrcutFilter")
+	if !ok {
+		t.Fatal("IR-cut filter was not updated")
+	}
+	if !strings.Contains(sent.Body, "<IrcutFilterType>day</IrcutFilterType>") {
+		t.Fatal(sent.Body)
+	}
+	if !strings.Contains(sent.Body, "<nightToDayFilterLevel>4</nightToDayFilterLevel>") || !strings.Contains(sent.Body, "<nightToDayFilterTime>5</nightToDayFilterTime>") {
+		t.Fatalf("timing was not kept\n%s", sent.Body)
+	}
+	mode, err = c.DayNight(ctx, 1)
+	if err != nil || mode != "day" {
+		t.Fatalf("after set %q %v", mode, err)
+	}
+	if err := c.SetDayNight(ctx, 1, "sideways"); err == nil {
+		t.Fatal("bad mode was accepted")
+	}
+
+	barn := farm.ByName("Lower Barn")
+	barn.UseISPMode()
+	barnClient := &Client{Host: barn.Host(), HTTPPort: barn.Port(), Username: "admin", Password: "farm-demo"}
+	if err := barnClient.SetDayNight(ctx, 1, "night"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := barn.LastAuthed("PUT", "/ISAPI/Image/channels/1/IrcutFilter"); ok {
+		t.Fatal("ISP-only camera was sent an IR-cut update")
+	}
+	isp, ok := barn.LastAuthed("PUT", "/ISAPI/Image/channels/1/ISPMode")
+	if !ok || !strings.Contains(isp.Body, "<mode>night</mode>") {
+		t.Fatalf("ISP mode %+v", isp)
+	}
+	got, err := barnClient.DayNight(ctx, 1)
+	if err != nil || got != "night" {
+		t.Fatalf("isp read %q %v", got, err)
+	}
+}
+
 func assertAxis(t *testing.T, body string, pan, tilt, zoom int) {
 	t.Helper()
 	var doc struct {

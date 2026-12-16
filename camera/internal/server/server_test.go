@@ -72,6 +72,19 @@ func TestAPISendsDS2DE4A225PTZ(t *testing.T) {
 	if !ok || !strings.Contains(saved.Body, "<presetName>Stackyard</presetName>") {
 		t.Fatalf("save preset %+v", saved)
 	}
+	got := getJSON(t, ts.URL+"/api/cameras/"+id+"/daynight")
+	if got["mode"] != "auto" {
+		t.Fatalf("daynight %+v", got)
+	}
+	set := putJSON(t, ts.URL+"/api/cameras/"+id+"/daynight", map[string]any{"mode": "night"})
+	if set["mode"] != "night" {
+		t.Fatalf("set daynight %+v", set)
+	}
+	again := getJSON(t, ts.URL+"/api/cameras/"+id+"/daynight")
+	if again["mode"] != "night" {
+		t.Fatalf("read back %+v", again)
+	}
+
 	postJSON(t, ts.URL+"/api/cameras/"+id+"/focus", map[string]any{"value": -30})
 	focus, ok := yard.LastAuthed("PUT", "/ISAPI/System/Video/inputs/channels/1/focus")
 	if !ok || !strings.Contains(focus.Body, "<focus>-30</focus>") {

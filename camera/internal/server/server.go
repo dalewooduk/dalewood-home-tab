@@ -148,6 +148,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/cameras/{id}/stream", s.guard(s.openStream))
 	mux.HandleFunc("DELETE /api/cameras/{id}/stream", s.guard(s.closeStream))
 	mux.HandleFunc("GET /api/cameras/{id}/snapshot", s.guard(s.snapshot))
+	mux.HandleFunc("GET /api/cameras/{id}/daynight", s.guard(s.dayNight))
+	mux.HandleFunc("PUT /api/cameras/{id}/daynight", s.guard(s.dayNight))
 	mux.HandleFunc("POST /api/cameras/{id}/recording/start", s.guard(s.startRec))
 	mux.HandleFunc("POST /api/cameras/{id}/recording/stop", s.guard(s.stopRec))
 

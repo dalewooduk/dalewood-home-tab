@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -399,6 +400,112 @@ func (c *Client) Probe(ctx context.Context, channel int) (DeviceInfo, error) {
 		info.Iris = &v
 	}
 	return info, nil
+}
+
+// DayNight reads the camera's day, night, or auto picture mode.
+// It uses the IR-cut filter first and, if that page is missing, the ISP mode.
+func (c *Client) DayNight(ctx context.Context, channel int) (string, error) {
+	ch := NormChannel(channel)
+	mode, err := c.dayNightFrom(ctx, fmt.Sprintf("/ISAPI/Image/channels/%d/IrcutFilter", ch), "IrcutFilterType")
+	if err == nil {
+		return mode, nil
+	}
+	if !dayNightMissing(err) {
+		return "", err
+	}
+	return c.dayNightFrom(ctx, fmt.Sprintf("/ISAPI/Image/channels/%d/ISPMode", ch), "mode", "ISPModeType")
+}
+
+// SetDayNight switches the camera to day, night, or auto.
+// Timing fields already on the camera, such as nightToDayFilterLevel, are sent back unchanged.
+func (c *Client) SetDayNight(ctx context.Context, channel int, mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "day", "night", "auto":
+	default:
+		return fmt.Errorf("choose day, night, or auto")
+	}
+	ch := NormChannel(channel)
+	ircut := fmt.Sprintf("/ISAPI/Image/channels/%d/IrcutFilter", ch)
+	code, body, err := c.do(ctx, http.MethodGet, ircut, "")
+	if err != nil {
+		return err
+	}
+	if code == http.StatusNotFound || errors.Is(statusErr(code, body), ErrNotSupported) {
+		return c.putDayNight(ctx, fmt.Sprintf("/ISAPI/Image/channels/%d/ISPMode", ch), mode, "mode", "ISPModeType")
+	}
+	if err := statusErr(code, body); err != nil {
+		return err
+	}
+	return c.putRewritten(ctx, ircut, body, mode, "IrcutFilterType")
+}
+
+func (c *Client) dayNightFrom(ctx context.Context, path string, tags ...string) (string, error) {
+	code, body, err := c.do(ctx, http.MethodGet, path, "")
+	if err != nil {
+		return "", err
+	}
+	if code == http.StatusNotFound {
+		return "", ErrNotSupported
+	}
+	if err := statusErr(code, body); err != nil {
+		return "", err
+	}
+	mode := xmlTag(body, tags...)
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "day", "night", "auto":
+		return mode, nil
+	default:
+		return "", fmt.Errorf("the camera did not say whether it is in day or night mode")
+	}
+}
+
+func (c *Client) putDayNight(ctx context.Context, path, mode string, tags ...string) error {
+	code, body, err := c.do(ctx, http.MethodGet, path, "")
+	if err != nil {
+		return err
+	}
+	if code == http.StatusNotFound || errors.Is(statusErr(code, body), ErrNotSupported) {
+		return ErrNotSupported
+	}
+	if err := statusErr(code, body); err != nil {
+		return err
+	}
+	return c.putRewritten(ctx, path, body, mode, tags...)
+}
+
+func (c *Client) putRewritten(ctx context.Context, path string, current []byte, mode string, tags ...string) error {
+	updated, ok := replaceXMLText(current, mode, tags...)
+	if !ok {
+		return fmt.Errorf("the camera did not accept a day or night change")
+	}
+	return c.expectOK(ctx, http.MethodPut, path, updated)
+}
+
+func dayNightMissing(err error) bool {
+	return errors.Is(err, ErrNotSupported) || strings.Contains(strings.ToLower(err.Error()), "not say whether")
+}
+
+func xmlTag(body []byte, tags ...string) string {
+	for _, tag := range tags {
+		re := regexp.MustCompile(`(?i)<` + regexp.QuoteMeta(tag) + `(?:\s[^>]*)?>([^<]*)</` + regexp.QuoteMeta(tag) + `>`)
+		m := re.FindSubmatch(body)
+		if m != nil {
+			return string(m[1])
+		}
+	}
+	return ""
+}
+
+func replaceXMLText(body []byte, value string, tags ...string) (string, bool) {
+	for _, tag := range tags {
+		re := regexp.MustCompile(`(?i)(<` + regexp.QuoteMeta(tag) + `(?:\s[^>]*)?>)([^<]*)(</` + regexp.QuoteMeta(tag) + `>)`)
+		if re.Match(body) {
+			return string(re.ReplaceAll(body, []byte("${1}"+value+"${3}"))), true
+		}
+	}
+	return "", false
 }
 
 // Snapshot downloads one JPEG. stream is 1 (main) or 2 (sub).

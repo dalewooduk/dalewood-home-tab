@@ -328,6 +328,13 @@ function ptzHTML(c) {
     </label>
     ${focus ? `<div class="pair"><button type="button" data-focus="-1">Focus near</button><button type="button" data-focus="1">Focus far</button></div>` : ""}
     ${iris ? `<div class="pair"><button type="button" data-iris="-1">Iris close</button><button type="button" data-iris="1">Iris open</button></div>` : ""}
+    <h2 style="padding:14px 14px 0">Day or night</h2>
+    <div class="daynight" id="daynight">
+      <button type="button" data-dn="day">Day</button>
+      <button type="button" data-dn="night">Night</button>
+      <button type="button" data-dn="auto">Auto</button>
+    </div>
+    <p class="help" id="daynight-msg"></p>
     <h2 style="padding:14px 14px 0">Presets</h2>
     <div class="presets" id="presets"><span class="help">Loading saved views…</span></div>
     <form id="save-preset" class="row" style="padding:10px 12px">
@@ -340,8 +347,21 @@ function ptzHTML(c) {
     </details>`;
 }
 
+function bindDayNight(cam) {
+  if (!cam) return;
+  const paint = (mode) => document.querySelectorAll("[data-dn]").forEach((btn) => btn.classList.toggle("on", btn.dataset.dn === mode));
+  api(`/api/cameras/${cam.id}/daynight`).then((data) => paint(data.mode)).catch((err) => {
+    const msg = document.getElementById("daynight-msg");
+    if (msg) msg.textContent = err.message;
+  });
+  document.querySelectorAll("[data-dn]").forEach((btn) => btn.addEventListener("click", () => {
+    api(`/api/cameras/${cam.id}/daynight`, { method: "PUT", body: { mode: btn.dataset.dn } }).then((data) => paint(data.mode || btn.dataset.dn)).catch((err) => toast(err.message));
+  }));
+}
+
 function bindSingle() {
   const c = currentCam();
+  bindDayNight(c);
   const video = document.getElementById("stage-video");
   if (c && video) state.players.push(startPlayer(video, c, state.profile, state.profile !== "sub"));
   const sub = document.getElementById("use-sub");
@@ -1061,6 +1081,11 @@ async function openFullscreen(cam) {
   root.innerHTML = `
     <video muted playsinline autoplay disablepictureinpicture controlslist="nofullscreen"></video>
     <button class="fs-stay" type="button" id="fs-exit">Exit</button>
+    <div class="fs-daynight">
+      <button type="button" data-fsdn="day">Day</button>
+      <button type="button" data-fsdn="night">Night</button>
+      <button type="button" data-fsdn="auto">Auto</button>
+    </div>
     <button class="fs-edge" type="button" id="fs-edge" aria-label="Back"></button>
     <div id="fs-overlay">
       <div>
@@ -1091,6 +1116,14 @@ async function openFullscreen(cam) {
   root.addEventListener("pointerdown", show);
   show();
   root.querySelector("#fs-exit").addEventListener("click", () => closeFullscreen(true));
+  root.querySelectorAll("[data-fsdn]").forEach((btn) => btn.addEventListener("click", () => {
+    api(`/api/cameras/${cam.id}/daynight`, { method: "PUT", body: { mode: btn.dataset.fsdn } }).then((data) => {
+      root.querySelectorAll("[data-fsdn]").forEach((b) => b.classList.toggle("on", b.dataset.fsdn === (data.mode || btn.dataset.fsdn)));
+    }).catch((err) => toast(err.message));
+  }));
+  api(`/api/cameras/${cam.id}/daynight`).then((data) => {
+    root.querySelectorAll("[data-fsdn]").forEach((b) => b.classList.toggle("on", b.dataset.fsdn === data.mode));
+  }).catch(() => {});
   root.querySelector("#fs-edge").addEventListener("click", () => closeFullscreen(true));
   root.querySelector("#fs-send").addEventListener("click", (e) => openSendMenu(e.currentTarget, cam));
   const joy = root.querySelector("#fs-joy");

@@ -141,7 +141,7 @@ In **Settings**, type the password for each camera (the same one you use on the 
 
 On the camera’s own web page, turn on **Hikvision-CGI / ISAPI** and **RTSP**, and set the picture to **H.264** if a camera stays black.
 
-The home screen shows a still picture from each camera, refreshed about once a minute, and again when you come back from the slideshow. It says what time that still was taken. Tap a picture to open the live view. Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
+The home screen shows a still picture from each camera, refreshed about once a minute, and again when you come back from the slideshow. It says what time that still was taken. Tap a picture to open the live view. Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. **Day**, **Night** and **Auto** tell that camera how to handle darkness. The one that is lit is the mode the camera is in now. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
 
 The camera page is the same program that already ran the Hikvision domes. It starts with the dashboard. The small video helper it needs is downloaded the first time, from the internet, into this Pi. It is not stored in the public project.
 

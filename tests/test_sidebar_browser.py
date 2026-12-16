@@ -304,6 +304,9 @@ class SidebarBrowserTests(unittest.TestCase):
             try:
                 page.goto(f"http://127.0.0.1:{self.port}/?demo=1#cameras", wait_until="domcontentloaded")
                 page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                page.locator(".ptzcard [data-mode=night]").click()
+                self.assertTrue(page.locator(".ptzcard [data-mode=night]").evaluate("el => el.classList.contains('on')"))
+                self.assertFalse(page.locator(".ptzcard [data-mode=day]").evaluate("el => el.classList.contains('on')"))
                 page.locator("[data-act=fullscreen]").evaluate("el => el.click()")
                 self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
                 self.assertIsNone(page.evaluate("() => document.fullscreenElement"))

@@ -239,6 +239,51 @@ func (s *Server) closeStream(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) dayNight(w http.ResponseWriter, r *http.Request) {
+	cam, ok := s.store.Get(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "That camera is not in the list.")
+		return
+	}
+	if s.rejectIfBlocked(w, cam.Host) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	client := s.client(cam)
+	if r.Method == http.MethodGet {
+		mode, err := client.DayNight(ctx, cam.Channel)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, dayNightErr(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mode": mode})
+		return
+	}
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "Could not read day or night.")
+		return
+	}
+	if err := client.SetDayNight(ctx, cam.Channel, body.Mode); err != nil {
+		writeErr(w, http.StatusBadGateway, dayNightErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mode": strings.ToLower(strings.TrimSpace(body.Mode))})
+}
+
+func dayNightErr(err error) string {
+	if errors.Is(err, isapi.ErrNotSupported) {
+		return "This camera does not have a day or night switch."
+	}
+	if errors.Is(err, isapi.ErrAuth) {
+		return "The camera did not accept that username and password."
+	}
+	return err.Error()
+}
+
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 	cam, ok := s.store.Get(r.PathValue("id"))
 	if !ok {

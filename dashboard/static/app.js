@@ -734,8 +734,8 @@
     const cam = cams[state.camIndex] || cams[0];
     view.className = "";
     const main = state.grid
-      ? `<div class="thumbs cam-picture" style="display:grid;grid-template-columns:1fr 1fr;height:100%">${cams.map((item, i) => thumb(item, i)).join("")}</div>`
-      : `<div class="stagecam cam-picture" id="main-stage">${img(camPicture(cam, state.camIndex, "main"), CAM_IMG[state.camIndex % 3], cam.name)}<video id="main-video" autoplay playsinline muted disablepictureinpicture controlslist="nofullscreen" style="display:none"></video><div class="cap">${esc(cam.name || "Camera")}${cam.model ? " · " + esc(cam.model) : ""}</div></div>`;
+      ? `<div class="thumbs cam-picture" style="display:grid;grid-template-columns:1fr 1fr;height:100%">${cams.map((item, i) => thumb(item, i)).join("")}${dayNightBar("float")}</div>`
+      : `<div class="stagecam cam-picture" id="main-stage">${img(camPicture(cam, state.camIndex, "main"), CAM_IMG[state.camIndex % 3], cam.name)}<video id="main-video" autoplay playsinline muted disablepictureinpicture controlslist="nofullscreen" style="display:none"></video><div class="cap">${esc(cam.name || "Camera")}${cam.model ? " · " + esc(cam.model) : ""}</div>${dayNightBar("float")}</div>`;
     view.innerHTML = `<div class="page">${pageHead("Cameras", "Hikvision PTZ · " + cams.length + " on the network")}
       <div class="campage">
         ${main}
@@ -759,11 +759,38 @@
             <button class="tool" type="button" data-act="fullscreen">${document.body.classList.contains("cam-expanded") ? "Exit" : "Fill the screen"}</button>
             <button class="tool" type="button" data-act="grid">${state.grid ? "One camera" : "All cameras"}</button>
           </div>
+          <div class="ch">Day or night</div>
+          ${dayNightBar("panel")}
+          <p class="hint" id="daynight-msg"></p>
           <p class="hint">Hold an arrow to move the camera. Let go and it stops. Arrow keys do the same.</p>
         </section>
         <div class="thumbs">${cams.map((item, i) => thumb(item, i)).join("")}</div>
       </div></div>`;
     if (!state.demo && !state.grid && cam && cam.id) startPlayer(cam, "main");
+    loadDayNight(cam && cam.id);
+  }
+
+  function dayNightBar(where) {
+    const buttons = [["day", "Day"], ["night", "Night"], ["auto", "Auto"]].map(([mode, label]) => `<button type="button" data-act="daynight" data-mode="${mode}">${label}</button>`).join("");
+    return `<div class="daynight ${where === "float" ? "daynight-float" : ""}">${buttons}</div>`;
+  }
+
+  function paintDayNight(mode) {
+    document.querySelectorAll("[data-act=daynight]").forEach((btn) => btn.classList.toggle("on", btn.dataset.mode === mode));
+  }
+
+  function loadDayNight(id) {
+    if (state.demo || !id) {
+      paintDayNight(state.dayNight || "");
+      return;
+    }
+    api("/cam/api/cameras/" + encodeURIComponent(id) + "/daynight").then((data) => {
+      state.dayNight = data.mode || "";
+      if (state.route === "cameras") paintDayNight(state.dayNight);
+    }).catch((err) => {
+      const msg = document.getElementById("daynight-msg");
+      if (msg) msg.textContent = err.message;
+    });
   }
 
   function thumb(cam, index) {
@@ -1296,6 +1323,26 @@
       window.open("/cam/api/cameras/" + encodeURIComponent(cam.id) + "/snapshot?profile=main", "_blank");
     }
     if (name === "fullscreen") toggleCamExpand();
+    if (name === "daynight") {
+      const mode = act.dataset.mode;
+      const cam = selectedCamera();
+      if (state.demo || !cam || !cam.id) {
+        state.dayNight = mode;
+        paintDayNight(mode);
+        toast("On the Pi this sets the camera to " + mode + ".");
+        return;
+      }
+      api("/cam/api/cameras/" + encodeURIComponent(cam.id) + "/daynight", { method: "PUT", body: { mode } }).then((data) => {
+        state.dayNight = data.mode || mode;
+        paintDayNight(state.dayNight);
+        const msg = document.getElementById("daynight-msg");
+        if (msg) msg.textContent = "";
+      }).catch((err) => {
+        toast(err.message);
+        const msg = document.getElementById("daynight-msg");
+        if (msg) msg.textContent = err.message;
+      });
+    }
     if (name === "grid") { state.grid = !state.grid; state.force = true; applyRoute(); }
     if (name === "pick-cam") { state.camIndex = Number(act.dataset.cam); state.grid = false; state.force = true; applyRoute(); }
     if (name === "transfer") spotifyCommand("transfer", null, act.dataset.device);

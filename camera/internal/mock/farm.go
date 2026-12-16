@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +63,21 @@ type Camera struct {
 	focus       int
 	iris        int
 	lastGoto    int
+	ircutMode   string
+	ircutLevel  string
+	ircutTime   string
+	ispOnly     bool
+	ispMode     string
+}
+
+// UseISPMode makes this stand-in reject the IR-cut page and answer with ISP mode instead.
+func (c *Camera) UseISPMode() {
+	c.mu.Lock()
+	c.ispOnly = true
+	if c.ispMode == "" {
+		c.ispMode = "auto"
+	}
+	c.mu.Unlock()
 }
 
 // Farm is the set of simulated cameras plus their discovery sockets.
@@ -295,7 +311,92 @@ func (c *Camera) handler() http.Handler {
 	mux.HandleFunc("PUT /ISAPI/System/Video/inputs/channels/{ch}/focus", c.authed(c.setFocus))
 	mux.HandleFunc("PUT /ISAPI/System/Video/inputs/channels/{ch}/iris", c.authed(c.setIris))
 	mux.HandleFunc("GET /ISAPI/Streaming/channels/{id}/picture", c.authed(c.picture))
+	mux.HandleFunc("GET /ISAPI/Image/channels/{ch}/IrcutFilter", c.authed(c.getIrcut))
+	mux.HandleFunc("PUT /ISAPI/Image/channels/{ch}/IrcutFilter", c.authed(c.putIrcut))
+	mux.HandleFunc("GET /ISAPI/Image/channels/{ch}/ISPMode", c.authed(c.getISP))
+	mux.HandleFunc("PUT /ISAPI/Image/channels/{ch}/ISPMode", c.authed(c.putISP))
 	return mux
+}
+
+func (c *Camera) getIrcut(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	ispOnly := c.ispOnly
+	mode, level, when := c.ircutMode, c.ircutLevel, c.ircutTime
+	c.mu.Unlock()
+	if ispOnly {
+		http.NotFound(w, r)
+		return
+	}
+	if mode == "" {
+		mode = "auto"
+	}
+	if level == "" {
+		level = "4"
+	}
+	if when == "" {
+		when = "5"
+	}
+	w.Header().Set("Content-Type", "application/xml")
+	fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<IrcutFilter version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<IrcutFilterType>%s</IrcutFilterType>
+<nightToDayFilterLevel>%s</nightToDayFilterLevel>
+<nightToDayFilterTime>%s</nightToDayFilterTime>
+</IrcutFilter>`, mode, level, when)
+}
+
+func (c *Camera) putIrcut(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	mode := xmlValue(body, "IrcutFilterType")
+	if mode != "day" && mode != "night" && mode != "auto" {
+		http.Error(w, "bad mode", http.StatusBadRequest)
+		return
+	}
+	c.mu.Lock()
+	c.ircutMode = mode
+	c.mu.Unlock()
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?><ResponseStatus><statusCode>1</statusCode><statusString>OK</statusString></ResponseStatus>`)
+}
+
+func (c *Camera) getISP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	mode := c.ispMode
+	c.mu.Unlock()
+	if mode == "" {
+		mode = "auto"
+	}
+	w.Header().Set("Content-Type", "application/xml")
+	fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<ISPMode version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<mode>%s</mode>
+</ISPMode>`, mode)
+}
+
+func (c *Camera) putISP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	mode := xmlValue(body, "mode")
+	if mode == "" {
+		mode = xmlValue(body, "ISPModeType")
+	}
+	if mode != "day" && mode != "night" && mode != "auto" {
+		http.Error(w, "bad mode", http.StatusBadRequest)
+		return
+	}
+	c.mu.Lock()
+	c.ispMode = mode
+	c.mu.Unlock()
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?><ResponseStatus><statusCode>1</statusCode><statusString>OK</statusString></ResponseStatus>`)
+}
+
+func xmlValue(body []byte, tag string) string {
+	re := regexp.MustCompile(`(?i)<` + regexp.QuoteMeta(tag) + `(?:\s[^>]*)?>([^<]*)</` + regexp.QuoteMeta(tag) + `>`)
+	m := re.FindSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(string(m[1])))
 }
 
 func (c *Camera) authed(next http.HandlerFunc) http.HandlerFunc {
