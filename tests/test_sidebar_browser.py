@@ -96,7 +96,7 @@ class SidebarBrowserTests(unittest.TestCase):
             context = browser.new_context(has_touch=True, viewport={"width": 1366, "height": 768})
             page = context.new_page()
             try:
-                for route, skips in (("settings", 0), ("setup", 3)):
+                for route, skips in (("settings", 0), ("setup", 2)):
                     page.goto(f"http://127.0.0.1:{self.port}/?demo=1#{route}", wait_until="domcontentloaded")
                     page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
                     for _ in range(skips):
@@ -266,29 +266,35 @@ class SidebarBrowserTests(unittest.TestCase):
                 page.wait_for_function("() => location.hash === '#home'", timeout=3000)
                 self.assertFalse(page.evaluate("() => window.DalewoodScreen.dark()"))
 
-                for route in ("cameras", "eufy"):
-                    page.goto(f"http://127.0.0.1:{self.port}/?demo=1#{route}", wait_until="domcontentloaded")
-                    page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
-                    page.evaluate(
-                        """() => {
-                            window.DalewoodScreen.setMinute(80);
-                            window.DalewoodScreen.arm();
-                        }"""
-                    )
-                    page.wait_for_timeout(700)
-                    self.assertIn(route, page.evaluate("() => location.hash"))
-                    self.assertFalse(page.evaluate("() => document.getElementById('powerblank').classList.contains('on')"))
-
-                page.goto(url, wait_until="domcontentloaded")
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1#cameras", wait_until="domcontentloaded")
                 page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
-                page.evaluate("() => { location.hash = 'settings'; }")
+                page.evaluate(
+                    """() => {
+                        window.DalewoodScreen.setMinute(80);
+                        window.DalewoodScreen.arm();
+                    }"""
+                )
+                page.wait_for_timeout(700)
+                self.assertIn("cameras", page.evaluate("() => location.hash"))
+                self.assertFalse(page.evaluate("() => document.getElementById('powerblank').classList.contains('on')"))
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1#eufy", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                self.assertEqual(page.evaluate("() => location.hash"), "#home")
+                self.assertEqual(page.locator("#view iframe").count(), 0)
+
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1&defaults=1#settings", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
                 page.wait_for_selector("[name=keep-cameras]")
                 self.assertTrue(page.locator("[name=keep-cameras]").is_checked())
-                self.assertTrue(page.locator("[name=keep-eufy]").is_checked())
+                self.assertEqual(page.locator("[name=keep-eufy]").count(), 0)
+                self.assertFalse(page.locator("[name=feature-spotify]").is_checked())
+                self.assertFalse(page.locator("[name=feature-eufy]").is_checked())
+                self.assertTrue(page.locator("#panel [data-go=spotify]").evaluate("el => el.hidden"))
+                self.assertTrue(page.locator("#panel [data-go=eufy]").evaluate("el => el.hidden"))
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
                 self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.0')")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.1')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:
@@ -348,9 +354,79 @@ class SidebarBrowserTests(unittest.TestCase):
 
                 page.goto(f"http://127.0.0.1:{self.port}/?demo=1#eufy", wait_until="domcontentloaded")
                 page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
-                allow = page.locator("iframe").get_attribute("allow") or ""
+                self.assertEqual(page.evaluate("() => location.hash"), "#home")
+                self.assertEqual(page.locator("#view iframe").count(), 0)
+                page.evaluate(
+                    """() => {
+                        window.Dalewood.config.features.eufy = true;
+                        location.hash = "eufy";
+                    }"""
+                )
+                page.wait_for_selector("#view iframe")
+                allow = page.locator("#view iframe").get_attribute("allow") or ""
                 self.assertNotIn("fullscreen", allow)
                 self._handle_point(page)
+            finally:
+                browser.close()
+
+    def test_home_is_one_thumbnail_and_stays_put(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(has_touch=True, viewport={"width": 1920, "height": 1200})
+            page = context.new_page()
+            try:
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1#home", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                info = page.evaluate(
+                    """() => {
+                        const main = document.querySelector('.main');
+                        main.dataset.mark = 'stay';
+                        window.Dalewood.weather = Object.assign({}, window.Dalewood.weather, { temp: 1.5, feels: 0.4 });
+                        window.DalewoodScreen.patchHome();
+                        const panel = getComputedStyle(document.querySelector('#panel'));
+                        const bg = getComputedStyle(document.querySelector('.bgphoto'));
+                        const pill = getComputedStyle(document.querySelector('.cam-pills button'));
+                        return {
+                            mark: document.querySelector('.main').dataset.mark,
+                            stills: document.querySelectorAll('.home-still .feed').length,
+                            live: document.querySelectorAll('.home-still .live').length,
+                            ptz: document.querySelectorAll('.ptzmini').length,
+                            pills: [...document.querySelectorAll('.cam-pills button')].map((btn) => btn.textContent),
+                            spot: document.querySelectorAll('.main .spot').length,
+                            eufy: document.querySelectorAll('.main .bottom, .chip[data-go=eufy]').length,
+                            noSpotify: main.classList.contains('no-spotify'),
+                            noEufy: main.classList.contains('no-eufy'),
+                            backdrop: panel.backdropFilter || '',
+                            filter: bg.filter,
+                            touch: pill.touchAction,
+                            temp: document.querySelector('[data-home=wx-temp]').textContent,
+                            videos: document.querySelectorAll('#view video').length,
+                        };
+                    }"""
+                )
+                self.assertEqual(info["mark"], "stay")
+                self.assertEqual(info["stills"], 1)
+                self.assertEqual(info["live"], 0)
+                self.assertEqual(info["ptz"], 0)
+                self.assertEqual(info["pills"], ["Yard", "Lower Barn", "Cattle Shed"])
+                self.assertEqual(info["spot"], 0)
+                self.assertEqual(info["eufy"], 0)
+                self.assertTrue(info["noSpotify"])
+                self.assertTrue(info["noEufy"])
+                self.assertIn("none", info["backdrop"])
+                self.assertEqual(info["filter"], "none")
+                self.assertEqual(info["touch"], "manipulation")
+                self.assertEqual(info["temp"], "1.5°")
+                self.assertEqual(info["videos"], 0)
+                page.locator(".cam-pills button").nth(1).click()
+                page.wait_for_function("() => location.hash === '#cameras'")
+                self.assertEqual(page.evaluate("() => window.Dalewood.camIndex"), 1)
+                page.evaluate("() => { location.hash = 'home'; }")
+                page.wait_for_selector(".home-still")
+                self.assertEqual(page.locator("#view video").count(), 0)
+                self.assertEqual(page.locator(".home-still .live").count(), 0)
             finally:
                 browser.close()
 
