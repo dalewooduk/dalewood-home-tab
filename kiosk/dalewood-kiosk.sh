@@ -64,6 +64,7 @@ fi
 
 ext="/opt/dalewood-home-tab/extension"
 # Flags chosen for a 1 GB Pi. GPU drawing stays on.
+# 128 MB of JavaScript heap. 96 MB made the collector stutter. Two renderers still fit.
 # Do not force a Wayland platform flag. The Pi's Chromium wrapper already
 # selects Wayland, and forcing that flag stopped touch.
 # --touch-events=enabled keeps taps and finger-drags. Do not disable touch
@@ -90,7 +91,7 @@ args=(
   --disable-gpu-shader-disk-cache
   --disk-cache-size=33554432
   --media-cache-size=33554432
-  --js-flags=--max-old-space-size=96
+  --js-flags=--max-old-space-size=128
   --user-data-dir="$profile"
   --load-extension="$ext"
   --disable-extensions-except="$ext"

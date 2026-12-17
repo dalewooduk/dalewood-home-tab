@@ -6,13 +6,14 @@ html.dw-nocursor, html.dw-nocursor * { cursor: none !important; }
 #dw-root .handle i { display: block; width: 12px; height: 150px; border-radius: 8px; background: rgba(255,255,255,.7); box-shadow: 0 0 12px rgba(0,0,0,.45); }
 #dw-root .scrim { pointer-events: auto; position: fixed; inset: 0; z-index: 1; background: rgba(3,5,12,.55); border: 0; }
 #dw-root .panel { pointer-events: auto; position: fixed; left: 0; top: 0; bottom: 0; width: 470px; z-index: 2; padding: 44px 34px 40px 40px; display: flex; flex-direction: column; color: #eef2f8;
-  background: rgba(18,23,38,.92); border-right: 1.5px solid rgba(255,255,255,.12); border-radius: 0 44px 44px 0; box-shadow: 24px 0 70px rgba(0,0,0,.55); transform: translateX(-105%); transition: transform .22s ease; }
+  background: rgba(16,21,35,.96); border-right: 1.5px solid rgba(255,255,255,.12); border-radius: 0 44px 44px 0; box-shadow: 8px 0 18px rgba(0,0,0,.28); transform: translateX(-105%); transition: transform .22s ease; }
 #dw-root .panel.open { transform: none; }
 #dw-root .brand { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; }
 #dw-root .badge { width: 72px; height: 72px; border-radius: 24px; background: linear-gradient(140deg,#3b82f6,#8b5cf6); display: flex; align-items: center; justify-content: center; font-size: 28px; }
 #dw-root .t1 { font-size: 28px; font-weight: 700; }
 #dw-root .t2 { font-size: 18px; opacity: .7; }
-#dw-root .item { display: flex; align-items: center; height: 84px; padding: 0 22px; border-radius: 22px; font-size: 28px; font-weight: 550; text-align: left; width: 100%; margin-bottom: 6px; }
+#dw-root .item { display: flex; align-items: center; height: 84px; padding: 0 22px; border-radius: 22px; font-size: 28px; font-weight: 550; text-align: left; width: 100%; margin-bottom: 6px; touch-action: manipulation; }
+#dw-root .item[hidden] { display: none; }
 #dw-root .item:hover, #dw-root .item:focus-visible { background: rgba(96,150,255,.2); outline: 3px solid #8fc1ff; }
 #dw-root .sep { height: 2px; margin: 10px 12px; background: rgba(255,255,255,.12); }
 #dw-root .foot { margin-top: auto; font-size: 18px; opacity: .75; }

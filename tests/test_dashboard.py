@@ -144,6 +144,8 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn(".config/dalewood-home-tab/chromium", kiosk)
         self.assertIn("--touch-events=enabled", kiosk)
         self.assertIn("--renderer-process-limit=2", kiosk)
+        self.assertIn("--js-flags=--max-old-space-size=128", kiosk)
+        self.assertNotIn("max-old-space-size=96", kiosk)
         self.assertIn("SingletonLock", kiosk)
         self.assertIn("oom_score_adj", kiosk)
         self.assertIn("zram", install)
@@ -154,14 +156,31 @@ class PersistenceTests(unittest.TestCase):
     def test_home_stills_and_bird_poll_are_light(self):
         js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
-        self.assertIn("PREVIEW_MS = 60000", js)
+        self.assertIn("PREVIEW_MS = 180000", js)
+        self.assertIn("PREVIEW_STALE_MS = 120000", js)
+        self.assertIn("REFRESH_MS = 60000", js)
         self.assertIn("unloadHeavy", js)
         self.assertIn("Open Eufy Security", js)
-        self.assertIn("BIRD_MS = 20000", js)
+        self.assertIn("BIRD_MS = 50000", js)
+        self.assertIn('const STABLE = new Set(["home"', js)
+        self.assertIn("patchHome", js)
+        self.assertIn("home-still", js)
+        self.assertNotIn("ptzmini", js)
+        self.assertIn('spotifyOn ? api("/api/spotify/now"', js)
         self.assertIn("/api/cameras/preview/", js)
         self.assertIn("Camera offline", js)
         self.assertNotIn("touch-action:none", css.replace(" ", ""))
+        self.assertIn("touch-action:manipulation", css.replace(" ", ""))
         self.assertIn("-webkit-overflow-scrolling:touch", css.replace(" ", ""))
+        self.assertNotIn("backdrop-filter", css)
+        self.assertNotIn("blur(2px)", css)
+        self.assertNotIn("0 20px 50px", css)
+        self.assertNotIn("24px 0 70px", css)
+        self.assertIn("rgba(16,21,35,.96)", css.replace(" ", ""))
+        server = (Path(__file__).resolve().parents[1] / "dashboard" / "server.py").read_text(encoding="utf-8")
+        self.assertLess(server.index("snapshot?profile=sub&nosave=1"), server.index("frame.jpeg"))
+        self.assertIn("max_w=480", server)
+        self.assertIn("max_h=270", server)
         self.assertIn("zoom", js)
         self.assertIn("setPointerCapture", js)
         self.assertIn("denyFullscreen", js)
@@ -263,6 +282,8 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(nav["keepAwake"]["cameras"])
         self.assertTrue(nav["keepAwake"]["eufy"])
         self.assertTrue(nav["keepAwake"]["home"])
+        self.assertFalse(nav["features"]["spotify"])
+        self.assertFalse(nav["features"]["eufy"])
         blank = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/system/blank", data=b"{}", method="POST")
         with urllib.request.urlopen(blank, timeout=5) as res:
             blanked = json.loads(res.read())
@@ -275,14 +296,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.1"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.2"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.0")
+            self.assertEqual(data["current"], "1.0.1")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.0"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.1"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -458,10 +479,12 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.0")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.1")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]
+        self.assertFalse(default_config()["features"]["spotify"])
+        self.assertFalse(default_config()["features"]["eufy"])
         self.assertEqual(display["screensaverMinutes"], 2)
         self.assertEqual(display["screenOffMinutes"], 10)
         self.assertTrue(display["keepAwake"]["cameras"])
@@ -480,6 +503,8 @@ class BirdyAndGatewayTests(unittest.TestCase):
             self.assertEqual(loaded["display"]["screenOffMinutes"], 10)
             self.assertTrue(loaded["display"]["keepAwake"]["cameras"])
             self.assertTrue(loaded["display"]["keepAwake"]["eufy"])
+            self.assertFalse(loaded["features"]["spotify"])
+            self.assertFalse(loaded["features"]["eufy"])
         js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         html = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("powerblank", html)
@@ -501,6 +526,48 @@ class BirdyAndGatewayTests(unittest.TestCase):
         opened = Image.open(io.BytesIO(small))
         self.assertLessEqual(opened.size[0], 1280)
         self.assertLessEqual(opened.size[1], 800)
+
+
+class PreviewTests(unittest.TestCase):
+    def test_snapshot_is_used_before_go2rtc(self):
+        calls = []
+
+        def fake(url, timeout):
+            calls.append((url, timeout))
+            if "snapshot" in url:
+                return b"\xff\xd8camera"
+            return b""
+
+        original = server_mod._jpeg_from
+        server_mod._jpeg_from = fake
+        try:
+            data = server_mod._fetch_still("yard cam")
+        finally:
+            server_mod._jpeg_from = original
+        self.assertEqual(data, b"\xff\xd8camera")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("/api/cameras/yard%20cam/snapshot?profile=sub&nosave=1", calls[0][0])
+
+    def test_go2rtc_is_only_a_fallback(self):
+        calls = []
+
+        def fake(url, timeout):
+            calls.append(url)
+            if "frame.jpeg" in url:
+                return b"\xff\xd8frame"
+            return b""
+
+        original = server_mod._jpeg_from
+        server_mod._jpeg_from = fake
+        try:
+            data = server_mod._fetch_still("yard")
+        finally:
+            server_mod._jpeg_from = original
+        self.assertEqual(data, b"\xff\xd8frame")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("snapshot?profile=sub&nosave=1", calls[0])
+        self.assertIn("frame.jpeg", calls[1])
+        self.assertIn("cam_yard_sub", calls[1])
 
 
 if __name__ == "__main__":

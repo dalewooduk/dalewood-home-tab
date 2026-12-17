@@ -124,8 +124,8 @@
       <button class="item" type="button" data-url="home">Home</button>
       <button class="item" type="button" data-url="weather">Weather</button>
       <button class="item" type="button" data-url="cameras">Cameras</button>
-      <button class="item" type="button" data-url="eufy">Eufy cameras</button>
-      <button class="item" type="button" data-url="spotify">Spotify</button>
+      <button class="item" type="button" data-url="eufy" hidden>Eufy cameras</button>
+      <button class="item" type="button" data-url="spotify" hidden>Spotify</button>
       <button class="item" type="button" data-url="birds">BirdNET</button>
       <div class="sep"></div>
       <button class="item" type="button" data-url="settings">Settings</button>
@@ -154,10 +154,21 @@
     const item = event.target.closest("[data-url]");
     if (!item) return;
     const key = item.dataset.url;
+    const features = nav.features || {};
+    if (key === "spotify" && !features.spotify) return;
+    if (key === "eufy" && !features.eufy) return;
     if (key === "eufy") go(nav.eufy);
     else go(nav[key] || nav.home);
   });
 
-  fetch(HOME + "api/nav").then((res) => res.json()).then((data) => { nav = Object.assign(nav, data); armIdle(); }).catch(() => armIdle());
+  fetch(HOME + "api/nav").then((res) => res.json()).then((data) => {
+    nav = Object.assign(nav, data);
+    const features = nav.features || {};
+    const spot = root.querySelector('[data-url="spotify"]');
+    const eufy = root.querySelector('[data-url="eufy"]');
+    if (spot) spot.hidden = !features.spotify;
+    if (eufy) eufy.hidden = !features.eufy;
+    armIdle();
+  }).catch(() => armIdle());
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") close(); });
 })();

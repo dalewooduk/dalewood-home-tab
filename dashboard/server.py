@@ -37,7 +37,7 @@ _frame_cache: dict[str, tuple[float, dict]] = {}
 _screen = {"forced_off": False, "idle_off": False, "woken": False, "saved": 80}
 _preview_lock = threading.Lock()
 _previews: dict[str, dict] = {}
-PREVIEW_MAX_AGE = 60
+PREVIEW_MAX_AGE = 170
 _preview_flight: dict[str, threading.Event] = {}
 _bird_cache: dict = {"at": 0.0, "payload": None}
 _bird_lock = threading.Lock()
@@ -239,6 +239,7 @@ class Handler(BaseHTTPRequestHandler):
                 "bluetooth": base + "/#bluetooth",
                 "screensaver": base + "/#screensaver",
                 "eufy": cfg.get("eufy", {}).get("url") or "https://mysecurity.eufylife.com",
+                "features": _features(cfg),
                 "birdUrl": cfg.get("birdnet", {}).get("url") or "",
                 "screensaverMinutes": idle["screensaverMinutes"],
                 "screenOffMinutes": idle["screenOffMinutes"],
@@ -278,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         now = time.time()
         cached = _bird_cache.get("payload")
-        if cached and now - float(_bird_cache.get("at") or 0) < 20:
+        if cached and now - float(_bird_cache.get("at") or 0) < 45:
             self._send(200, cached)
             return
         if not _bird_lock.acquire(blocking=False):
@@ -296,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
             _bird_lock.release()
 
     def _camera_preview(self, cam_id: str, query: dict) -> None:
-        """A still from the lighter sub stream. Refreshed about once a minute."""
+        """One shrunk still for the home thumbnail. Reused for about three minutes."""
         if not cam_id or "/" in cam_id or ".." in cam_id:
             self._send(404, {"error": "That camera is not in the list."})
             return
@@ -310,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "private, max-age=50")
+        self.send_header("Cache-Control", "private, max-age=120")
         self.send_header("X-Updated", stamp)
         self.end_headers()
         self.wfile.write(data)
@@ -740,19 +741,21 @@ def _jpeg_from(url: str, timeout: float) -> bytes:
 
 
 def _fetch_still(cam_id: str) -> bytes:
-    """One still. Prefer a frame go2rtc already has, then a single camera snapshot."""
-    name = urllib.parse.quote("cam_" + cam_id + "_sub")
+    """One home thumbnail.
+
+    The camera's own sub-stream JPEG comes first. A go2rtc frame is only
+    used when that snapshot does not come back. Callers shrink and cache it.
+    """
+    snap = CAMERA_ORIGIN.rstrip("/") + "/api/cameras/" + urllib.parse.quote(cam_id) + "/snapshot?profile=sub&nosave=1"
     try:
-        data = _jpeg_from(f"http://127.0.0.1:1984/api/frame.jpeg?src={name}", 3)
+        data = _jpeg_from(snap, 6)
         if data:
             return data
     except Exception:
         pass
+    name = urllib.parse.quote("cam_" + cam_id + "_sub")
     try:
-        return _jpeg_from(
-            CAMERA_ORIGIN.rstrip("/") + "/api/cameras/" + urllib.parse.quote(cam_id) + "/snapshot?profile=sub&nosave=1",
-            6,
-        )
+        return _jpeg_from(f"http://127.0.0.1:1984/api/frame.jpeg?src={name}", 3)
     except Exception:
         return b""
 
@@ -778,7 +781,7 @@ def _preview_still(cam_id: str, force: bool = False) -> dict:
     try:
         data = _fetch_still(cam_id)
         if data:
-            data = images.shrink_jpeg(data, max_w=640, max_h=360, quality=75)
+            data = images.shrink_jpeg(data, max_w=480, max_h=270, quality=72)
             shot = {"bytes": data, "at": time.time(), "ok": True}
         else:
             with _preview_lock:
@@ -958,6 +961,12 @@ def _in_off_window(now: datetime, start: str, end: str) -> bool:
     if begin < finish:
         return begin <= current < finish
     return current >= begin or current < finish
+
+
+def _features(cfg: dict | None) -> dict:
+    raw = (cfg or {}).get("features")
+    raw = raw if isinstance(raw, dict) else {}
+    return {"spotify": bool(raw.get("spotify")), "eufy": bool(raw.get("eufy"))}
 
 
 def idle_settings(display: dict | None) -> dict:

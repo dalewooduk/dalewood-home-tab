@@ -69,6 +69,8 @@ def default_config() -> dict:
         "drive": {"folder": "", "apiKey": "", "localDir": ""},
         "birdnet": {"url": "http://birdnetpi1.local:3001/"},
         "eufy": {"url": "https://mysecurity.eufylife.com", "names": "Driveway\nField Gate\nBarn Side"},
+        # Spotify and Eufy stay in the program, and off the screen, until turned on in Settings.
+        "features": {"spotify": False, "eufy": False},
         "display": {
             "brightness": 80,
             "screensaverMinutes": 2,
