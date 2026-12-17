@@ -9,7 +9,9 @@ import os
 import stat
 import tempfile
 import threading
+import time
 import unittest
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -296,14 +298,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.2"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.3"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.1")
+            self.assertEqual(data["current"], "1.0.2")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.1"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.2"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -479,7 +481,7 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.1")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.2")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]
@@ -568,6 +570,283 @@ class PreviewTests(unittest.TestCase):
         self.assertIn("snapshot?profile=sub&nosave=1", calls[0])
         self.assertIn("frame.jpeg", calls[1])
         self.assertIn("cam_yard_sub", calls[1])
+
+
+class _BirdyHandler(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        self._reply("GET", b"")
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        self._reply("POST", raw)
+
+    def _reply(self, method, raw):
+        path = urllib.parse.urlsplit(self.path).path
+        self.server.hits.append((method, path, raw))
+        if getattr(self.server, "slow_batch", False) and method == "POST":
+            time.sleep(0.6)
+        status, ctype, body = self.server.reply(method, path, raw)
+        if isinstance(body, str):
+            body = body.encode()
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def log_message(self, fmt, *args):
+        return
+
+
+def _birdy_server(reply):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _BirdyHandler)
+    server.reply = reply
+    server.hits = []
+    server.slow_batch = False
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
+
+
+def _posts(server):
+    return [json.loads(raw.decode()) for method, path, raw in server.hits if method == "POST" and path == "/api/images/batch"]
+
+
+def _image_gets(server):
+    return [path for method, path, _raw in server.hits if method == "GET" and path.startswith("/api/images/")]
+
+
+class BirdImageTests(unittest.TestCase):
+    def setUp(self):
+        birds.clear_image_cache()
+
+    def tearDown(self):
+        birds.clear_image_cache()
+
+    def test_batch_json_is_cached_and_only_the_top_species_are_asked(self):
+        species = [
+            ("Blackbird", "Turdus merula"),
+            ("Blue Tit", "Cyanistes caeruleus"),
+            ("Wren", "Troglodytes troglodytes"),
+            ("Dunnock", "Prunella modularis"),
+            ("Chaffinch", "Fringilla coelebs"),
+            ("Great Tit", "Parus major"),
+            ("Song Thrush", "Turdus philomelos"),
+            ("Goldfinch", "Carduelis carduelis"),
+            ("Nuthatch", "Sitta europaea"),
+            ("Coal Tit", "Periparus ater"),
+            ("Long-tailed Tit", "Aegithalos caudatus"),
+        ]
+        rows = [
+            {"commonName": "Robin", "scientificName": "Erithacus rubecula", "confidence": 0.96, "time": "15:01:00", "image": "https://example.test/robin.jpg"},
+            {"commonName": "Blackbird", "scientificName": "Turdus merula", "confidence": 0.9, "time": "15:00:00"},
+            {"commonName": "Blackbird", "scientificName": "Turdus merula", "confidence": 0.8, "time": "14:59:00"},
+        ]
+        for name, sci in species[1:]:
+            rows.append({"commonName": name, "scientificName": sci, "confidence": 0.7, "time": "14:40:00"})
+
+        def reply(method, path, raw):
+            if path == "/api/detections/today":
+                return 200, "application/json", json.dumps(rows)
+            if method == "POST" and path == "/api/images/batch":
+                asked = json.loads(raw.decode())["species"]
+                images = {}
+                for sci in asked:
+                    if sci == "Cyanistes caeruleus":
+                        images[sci] = None
+                    else:
+                        images[sci] = "https://upload.wikimedia.org/wikipedia/commons/" + urllib.parse.quote(sci) + ".jpg"
+                return 200, "application/json; charset=utf-8", json.dumps({"images": images, "source": "wikipedia"})
+            return 404, "text/plain", "no"
+
+        server = _birdy_server(reply)
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}/"
+            found, today, error = birds.fetch_recent(base, timeout=2)
+            self.assertEqual(error, "")
+            self.assertEqual(today, len(rows))
+            self.assertEqual(found[0]["image"], "https://example.test/robin.jpg")
+            self.assertEqual(found[1]["image"], "https://upload.wikimedia.org/wikipedia/commons/Turdus%20merula.jpg")
+            self.assertEqual(found[2]["image"], found[1]["image"])
+            blue = next(bird for bird in found if bird["name"] == "Blue Tit")
+            self.assertEqual(blue["image"], "")
+            tail = next(bird for bird in found if bird["name"] == "Long-tailed Tit")
+            self.assertEqual(tail["image"], "")
+            posts = _posts(server)
+            self.assertEqual(len(posts), 1)
+            self.assertEqual(len(posts[0]["species"]), 10)
+            self.assertEqual(posts[0]["species"][0], "Turdus merula")
+            self.assertEqual(posts[0]["species"].count("Turdus merula"), 1)
+            self.assertNotIn("Erithacus rubecula", posts[0]["species"])
+            self.assertNotIn("Aegithalos caudatus", posts[0]["species"])
+            self.assertEqual(_image_gets(server), [])
+            again, _today, _error = birds.fetch_recent(base, timeout=2)
+            posts = _posts(server)
+            self.assertEqual(len(posts), 2)
+            self.assertEqual(posts[1]["species"], ["Aegithalos caudatus"])
+            tail = next(bird for bird in again if bird["name"] == "Long-tailed Tit")
+            self.assertTrue(tail["image"].startswith("https://upload.wikimedia.org/"))
+            birds.fetch_recent(base, timeout=2)
+            self.assertEqual(len(_posts(server)), 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_an_expired_thumbnail_is_asked_again(self):
+        found_ttl, miss_ttl = birds._IMAGE_TTL_FOUND, birds._IMAGE_TTL_MISS
+        birds._IMAGE_TTL_FOUND = 0.05
+        birds._IMAGE_TTL_MISS = 0.05
+        rows = [{"commonName": "Wren", "scientificName": "Troglodytes troglodytes", "confidence": 0.8, "time": "14:10:00"}]
+
+        def reply(method, path, raw):
+            if path == "/api/detections/today":
+                return 200, "application/json", json.dumps(rows)
+            if method == "POST":
+                return 200, "application/json", json.dumps({"images": {"Troglodytes troglodytes": None}})
+            return 404, "text/plain", "no"
+
+        server = _birdy_server(reply)
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}/"
+            first, _today, _error = birds.fetch_recent(base, timeout=2)
+            self.assertEqual(first[0]["image"], "")
+            self.assertEqual(len(_posts(server)), 1)
+            birds.fetch_recent(base, timeout=2)
+            self.assertEqual(len(_posts(server)), 1)
+            time.sleep(0.08)
+            birds.fetch_recent(base, timeout=2)
+            self.assertEqual(len(_posts(server)), 2)
+        finally:
+            birds._IMAGE_TTL_FOUND = found_ttl
+            birds._IMAGE_TTL_MISS = miss_ttl
+            server.shutdown()
+            server.server_close()
+
+    def test_get_json_and_image_bytes_when_batch_is_missing(self):
+        rows = [
+            {"commonName": "Robin", "scientificName": "Erithacus rubecula", "confidence": 0.96, "time": "14:52:00"},
+            {"commonName": "Blackbird", "scientificName": "Turdus merula", "confidence": 0.9, "time": "14:40:00"},
+            {"commonName": "Dunnock", "scientificName": "Prunella modularis", "confidence": 0.7, "time": "14:20:00"},
+        ]
+
+        def reply(method, path, raw):
+            if path == "/api/detections/today":
+                return 200, "application/json", json.dumps(rows)
+            if method == "POST" and path == "/api/images/batch":
+                return 404, "application/json", json.dumps({"error": "not found"})
+            if method == "GET" and path.startswith("/api/images/"):
+                name = urllib.parse.unquote(path.split("/api/images/", 1)[1])
+                if name == "Erithacus rubecula":
+                    body = {"imageUrl": "https://upload.wikimedia.org/wikipedia/commons/robin.jpg", "source": "wikipedia"}
+                    return 200, "application/json; charset=utf-8", json.dumps(body)
+                if name == "Turdus merula":
+                    return 200, "image/jpeg; charset=binary", b"\xff\xd8\xff"
+                return 200, "text/html", "<html>no picture</html>"
+            return 404, "text/plain", "no"
+
+        server = _birdy_server(reply)
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}/"
+            found, _today, error = birds.fetch_recent(base, timeout=2)
+            self.assertEqual(error, "")
+            self.assertEqual(found[0]["image"], "https://upload.wikimedia.org/wikipedia/commons/robin.jpg")
+            self.assertTrue(found[1]["image"].startswith(base.rstrip("/")))
+            self.assertTrue(found[1]["image"].endswith("/api/images/Turdus%20merula"))
+            self.assertEqual(found[2]["image"], "")
+            self.assertEqual(_image_gets(server), [
+                "/api/images/Erithacus%20rubecula",
+                "/api/images/Turdus%20merula",
+                "/api/images/Prunella%20modularis",
+            ])
+            birds.fetch_recent(base, timeout=2)
+            self.assertEqual(len(_posts(server)), 1)
+            self.assertEqual(len(_image_gets(server)), 3)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_a_slow_batch_is_not_stored_as_a_miss(self):
+        timeout = birds._IMAGE_TIMEOUT
+        birds._IMAGE_TIMEOUT = 0.25
+        rows = [{"commonName": "Robin", "scientificName": "Erithacus rubecula", "confidence": 0.9, "time": "14:52:00"}]
+
+        def reply(method, path, raw):
+            if path == "/api/detections/today":
+                return 200, "application/json", json.dumps(rows)
+            if method == "POST":
+                return 200, "application/json", json.dumps({
+                    "images": {"Erithacus rubecula": "https://upload.wikimedia.org/wikipedia/commons/robin.jpg"},
+                })
+            return 200, "application/json", json.dumps({"imageUrl": "https://upload.wikimedia.org/should-not-be-used.jpg"})
+
+        server = _birdy_server(reply)
+        server.slow_batch = True
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}/"
+            found, _today, _error = birds.fetch_recent(base, timeout=2)
+            self.assertEqual(found[0]["image"], "")
+            self.assertEqual(_image_gets(server), [])
+            server.slow_batch = False
+            found, _today, _error = birds.fetch_recent(base, timeout=2)
+            self.assertEqual(found[0]["image"], "https://upload.wikimedia.org/wikipedia/commons/robin.jpg")
+        finally:
+            birds._IMAGE_TIMEOUT = timeout
+            server.shutdown()
+            server.server_close()
+
+    def test_image_cache_drops_the_oldest_and_can_be_used_from_two_threads(self):
+        cap = birds._IMAGE_CACHE_CAP
+        birds._IMAGE_CACHE_CAP = 2
+        try:
+            birds._cache_put("A a", "https://example.test/a.jpg")
+            birds._cache_put("B b", "https://example.test/b.jpg")
+            birds._cache_put("C c", "https://example.test/c.jpg")
+            self.assertIsNone(birds._cache_get("A a"))
+            self.assertEqual(birds._cache_get("C c"), "https://example.test/c.jpg")
+        finally:
+            birds._IMAGE_CACHE_CAP = cap
+            birds.clear_image_cache()
+        errors = []
+
+        def work(i):
+            try:
+                for n in range(40):
+                    birds._cache_put(f"Species {i} {n}", "https://example.test/x.jpg")
+                    birds._cache_get(f"Species {i} {n}")
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=work, args=(i,)) for i in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(2)
+        self.assertEqual(errors, [])
+
+    def test_home_card_uses_a_letter_when_the_picture_is_missing(self):
+        root = Path(__file__).resolve().parents[1]
+        js = (root / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
+        css = (root / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
+        overlay_js = (root / "extension" / "overlay.js").read_text(encoding="utf-8")
+        overlay_css = (root / "extension" / "overlay.css").read_text(encoding="utf-8")
+        self.assertIn("function birdLetter", js)
+        self.assertIn("replaceWith(s)", js)
+        self.assertNotIn("this.style.display='none'", js)
+        self.assertIn("birdHomeBody", js)
+        self.assertIn(".hero > .birdmark", css)
+        self.assertLess(overlay_js.index("installFingerScroll();"), overlay_js.index("armIdle = function"))
+        self.assertIn("window.scrollBy", overlay_js)
+        self.assertIn("Math.abs(dy) < 8", overlay_js)
+        self.assertIn("dragSuppressClick", overlay_js)
+        self.assertIn("scrollingElement", overlay_js)
+        self.assertIn("user-select: none", overlay_css)
+        self.assertIn("-webkit-user-select: none", overlay_css)
+        self.assertIn("user-select: text", overlay_css)
+        self.assertIn("[contenteditable]", overlay_css)
 
 
 if __name__ == "__main__":

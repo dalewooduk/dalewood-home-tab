@@ -112,6 +112,7 @@ img{display:block;max-width:100%}
 .bl .r{display:flex;align-items:center;gap:12px;font-size:22px;background:none;border:0;color:inherit;text-align:left;padding:0}
 .bl img,.birdmark{width:46px;height:46px;border-radius:50%;object-fit:cover}
 .birdmark{display:inline-flex;align-items:center;justify-content:center;background:rgba(255,255,255,.12);font-weight:700}
+.hero > .birdmark{position:absolute;z-index:2;left:18px;top:18px;width:72px;height:72px;font-size:32px}
 .bl .tm{margin-left:auto;color:#97a2b8;font-size:18px}
 .bottom{grid-column:2;grid-row:2;padding:18px 22px;display:flex;flex-direction:column}
 .evs{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:10px;min-height:0}

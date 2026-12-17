@@ -77,7 +77,14 @@
     wakeHere(event);
   }, true);
   cover.addEventListener("click", wakeHere, true);
+  let dragSuppressClick = false;
   document.addEventListener("click", (event) => {
+    if (dragSuppressClick) {
+      dragSuppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (Date.now() < swallowUntil) {
       event.preventDefault();
       event.stopPropagation();
@@ -108,6 +115,164 @@
   armCursor();
 
   if (window.DalewoodKeyboard) window.DalewoodKeyboard.attach(document.body);
+
+  function installFingerScroll() {
+    let dragGesture = null;
+    let dragGlide = 0;
+
+    function dragEl(node) {
+      if (!node) return null;
+      return node.nodeType === 1 ? node : node.parentElement;
+    }
+
+    function dragBlocked(event) {
+      if (blanked) return true;
+      if (event.button && event.button !== 0) return true;
+      if (event.isPrimary === false) return true;
+      const el = dragEl(event.target);
+      if (!el || !el.closest) return true;
+      if (el === cover) return true;
+      if (el.closest("#dw-root, .dw-keyboard")) return true;
+      return !!el.closest("input, textarea, select, button, a, audio, video, label, summary, [contenteditable], [role='slider'], [role='button'], [role='link']");
+    }
+
+    function dragZoom(el) {
+      let scale = 1;
+      let node = el;
+      while (node && node.nodeType === 1) {
+        const value = parseFloat(getComputedStyle(node).zoom);
+        if (value && !Number.isNaN(value)) scale *= value;
+        node = node.parentElement;
+      }
+      return scale || 1;
+    }
+
+    function dragScroller(node) {
+      let el = dragEl(node);
+      while (el && el !== document.body && el !== document.documentElement) {
+        const oy = getComputedStyle(el).overflowY;
+        if ((oy === "auto" || oy === "scroll" || oy === "overlay") && el.scrollHeight > el.clientHeight + 8) {
+          return { scroller: el, windowScroll: false };
+        }
+        el = el.parentElement;
+      }
+      return { scroller: document.scrollingElement || document.documentElement, windowScroll: true };
+    }
+
+    function dragTop(gesture) {
+      if (gesture.windowScroll) return window.scrollY || gesture.scroller.scrollTop || 0;
+      return gesture.scroller.scrollTop;
+    }
+
+    function dragBy(gesture, delta) {
+      if (!delta) return;
+      gesture.writing = true;
+      if (gesture.windowScroll) window.scrollBy(0, delta);
+      else gesture.scroller.scrollTop += delta;
+      gesture.expected = dragTop(gesture);
+      gesture.writing = false;
+    }
+
+    function dragOnScroll() {
+      const gesture = dragGesture;
+      if (!gesture || gesture.writing) return;
+      if (Math.abs(dragTop(gesture) - gesture.expected) <= 1) return;
+      gesture.native = true;
+    }
+
+    function onFingerDown(event) {
+      if (dragBlocked(event)) return;
+      const found = dragScroller(event.target);
+      if (!found || !found.scroller) return;
+      cancelAnimationFrame(dragGlide);
+      const listen = found.windowScroll ? window : found.scroller;
+      listen.addEventListener("scroll", dragOnScroll, { passive: true });
+      const gesture = {
+        id: event.pointerId,
+        scroller: found.scroller,
+        windowScroll: found.windowScroll,
+        listen,
+        startY: event.clientY,
+        lastY: event.clientY,
+        expected: 0,
+        lastT: performance.now(),
+        velocity: 0,
+        dragged: false,
+        native: false,
+        writing: false,
+        zoom: dragZoom(found.scroller),
+      };
+      gesture.expected = dragTop(gesture);
+      dragGesture = gesture;
+    }
+
+    function onFingerMove(event) {
+      const gesture = dragGesture;
+      if (!gesture || event.pointerId !== gesture.id || gesture.native) return;
+      if (Math.abs(dragTop(gesture) - gesture.expected) > 2) {
+        gesture.native = true;
+        return;
+      }
+      const dy = event.clientY - gesture.startY;
+      if (!gesture.dragged) {
+        if (Math.abs(dy) < 8) return;
+        gesture.dragged = true;
+        const cap = dragEl(event.target) || gesture.scroller;
+        try { cap.setPointerCapture(event.pointerId); } catch (err) { /* the pointer may already be gone */ }
+      }
+      const now = performance.now();
+      const delta = (gesture.lastY - event.clientY) / (gesture.zoom || 1);
+      const dt = Math.max(1, now - gesture.lastT);
+      gesture.velocity = delta / dt;
+      dragBy(gesture, delta);
+      gesture.lastY = event.clientY;
+      gesture.lastT = now;
+      event.preventDefault();
+    }
+
+    function onFingerEnd(event) {
+      const gesture = dragGesture;
+      if (!gesture || (event && event.pointerId !== gesture.id)) return;
+      gesture.listen.removeEventListener("scroll", dragOnScroll);
+      try {
+        const cap = dragEl(event && event.target) || gesture.scroller;
+        cap.releasePointerCapture(gesture.id);
+      } catch (err) { /* not captured */ }
+      if (gesture.dragged) {
+        dragSuppressClick = true;
+        setTimeout(() => { dragSuppressClick = false; }, 500);
+      }
+      if (gesture.dragged && !gesture.native) {
+        const useWindow = gesture.windowScroll;
+        const scroller = gesture.scroller;
+        let velocity = gesture.velocity;
+        let last = performance.now();
+        const step = (now) => {
+          const dt = Math.min(34, now - last);
+          last = now;
+          const delta = velocity * dt;
+          if (useWindow) window.scrollBy(0, delta);
+          else scroller.scrollTop += delta;
+          velocity *= Math.pow(0.92, dt / 16);
+          if (Math.abs(velocity) > 0.04 && dragGesture === null) dragGlide = requestAnimationFrame(step);
+        };
+        dragGlide = requestAnimationFrame(step);
+      }
+      dragGesture = null;
+    }
+
+    document.addEventListener("selectstart", (event) => {
+      const el = dragEl(event.target);
+      if (el && el.closest && el.closest("input, textarea, [contenteditable]")) return;
+      event.preventDefault();
+    }, true);
+    document.addEventListener("pointerdown", onFingerDown, true);
+    document.addEventListener("pointermove", onFingerMove, { capture: true, passive: false });
+    document.addEventListener("pointerup", onFingerEnd, true);
+    document.addEventListener("pointercancel", onFingerEnd, true);
+  }
+
+  installFingerScroll();
 
   if (window.top !== window) {
     armIdle = function () {};
