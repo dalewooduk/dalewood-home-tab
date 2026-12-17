@@ -1,14 +1,17 @@
 """Recent detections from Birdy, BirdNET-Pi, or BirdNET-Go.
 
 The owner's Birdy page is shown full screen. This module only looks for a
-small JSON feed so the home screen can name the latest bird. If nothing
-answers, the card says so and the full page still opens.
+small JSON feed so the home screen can name the latest bird. Thumbnails come
+from Birdy's image API, which answers with a picture address, not the picture
+itself. If nothing answers, the card says so and the full page still opens.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -163,6 +166,180 @@ def candidate_urls(base: str) -> list[str]:
     return urls
 
 
+# Birdy GET /api/images/:scientificName returns JSON {imageUrl, source}, not bytes.
+# POST /api/images/batch returns {images: {scientificName: imageUrl|null}}.
+_IMAGE_TTL_FOUND = 6 * 60 * 60
+_IMAGE_TTL_MISS = 30 * 60
+_IMAGE_CACHE_CAP = 256
+_IMAGE_LOOKUP_LIMIT = 10
+_IMAGE_GET_LIMIT = 3
+_IMAGE_TIMEOUT = 3.0
+_image_lock = threading.Lock()
+_image_cache: dict[str, tuple[str, float, float]] = {}
+
+
+class _BatchUnsupported(Exception):
+    """Birdy did not accept POST /api/images/batch. Try one species at a time."""
+
+
+def clear_image_cache() -> None:
+    with _image_lock:
+        _image_cache.clear()
+
+
+def _cache_get(sci: str) -> str | None:
+    """A cached picture address, '' when Birdy has none, or None if unknown."""
+    now = time.monotonic()
+    with _image_lock:
+        item = _image_cache.get(sci)
+        if not item:
+            return None
+        url, expires, _stored = item
+        if now >= expires:
+            _image_cache.pop(sci, None)
+            return None
+        return url
+
+
+def _cache_put(sci: str, url: str) -> None:
+    now = time.monotonic()
+    ttl = _IMAGE_TTL_FOUND if url else _IMAGE_TTL_MISS
+    with _image_lock:
+        _image_cache[sci] = (url, now + ttl, now)
+        extra = len(_image_cache) - _IMAGE_CACHE_CAP
+        if extra > 0:
+            oldest = sorted(_image_cache.items(), key=lambda kv: kv[1][2])[:extra]
+            for key, _item in oldest:
+                _image_cache.pop(key, None)
+
+
+def _absolute_image(value) -> str:
+    if isinstance(value, str) and value.startswith(("http://", "https://")):
+        return value
+    return ""
+
+
+def _media_type(header: str) -> str:
+    return (header or "").split(";", 1)[0].strip().lower()
+
+
+def _read_response(res, limit: int) -> tuple[str, bytes]:
+    ctype = _media_type(res.headers.get("Content-Type", ""))
+    if ctype.startswith("image/"):
+        return ctype, b""
+    return ctype, res.read(limit)
+
+
+def _species_needing_art(birds: list[dict]) -> list[str]:
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for bird in birds:
+        sci = str(bird.get("scientificName") or "").strip()
+        if not sci or sci in seen:
+            continue
+        seen.add(sci)
+        if _absolute_image(bird.get("image")):
+            continue
+        ordered.append(sci)
+    return ordered
+
+
+def _lookup_batch(origin: str, species: list[str], timeout: float) -> dict[str, str]:
+    url = origin.rstrip("/") + "/api/images/batch"
+    data = json.dumps({"species": species}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method="POST",
+        headers={
+            "User-Agent": "DalewoodHomeTab/1.0",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            _ctype, body = _read_response(res, 500_000)
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        raise _BatchUnsupported from exc
+    except json.JSONDecodeError as exc:
+        raise _BatchUnsupported from exc
+    images = payload.get("images") if isinstance(payload, dict) else None
+    if not isinstance(images, dict):
+        raise _BatchUnsupported
+    return {sci: _absolute_image(images.get(sci)) for sci in species}
+
+
+def _lookup_one(origin: str, sci: str, timeout: float) -> str | None:
+    """Picture address, '' when this species has none, or None if the ask failed."""
+    endpoint = origin.rstrip("/") + "/api/images/" + urllib.parse.quote(sci, safe="")
+    req = urllib.request.Request(
+        endpoint,
+        headers={"User-Agent": "DalewoodHomeTab/1.0", "Accept": "application/json, image/*;q=0.8"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            ctype, body = _read_response(res, 300_000)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (400, 404, 410):
+            return ""
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+    if ctype.startswith("image/"):
+        return endpoint
+    try:
+        if "json" not in ctype and not body.lstrip().startswith(b"{"):
+            return ""
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except json.JSONDecodeError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    return _absolute_image(payload.get("imageUrl"))
+
+
+def _attach_species_images(birds: list[dict], origin: str) -> None:
+    if not origin or not birds:
+        return
+    names = _species_needing_art(birds)
+    resolved: dict[str, str] = {}
+    uncached: list[str] = []
+    for sci in names:
+        cached = _cache_get(sci)
+        if cached is None:
+            uncached.append(sci)
+        else:
+            resolved[sci] = cached
+    fetch = uncached[:_IMAGE_LOOKUP_LIMIT]
+    if fetch:
+        batch: dict[str, str] | None = None
+        unsupported = False
+        try:
+            batch = _lookup_batch(origin, fetch, _IMAGE_TIMEOUT)
+        except _BatchUnsupported:
+            unsupported = True
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+            batch = None
+        if batch is not None:
+            for sci, url in batch.items():
+                _cache_put(sci, url)
+                resolved[sci] = url
+        elif unsupported:
+            for sci in fetch[:_IMAGE_GET_LIMIT]:
+                url = _lookup_one(origin, sci, _IMAGE_TIMEOUT)
+                if url is None:
+                    continue
+                _cache_put(sci, url)
+                resolved[sci] = url
+    for bird in birds:
+        sci = str(bird.get("scientificName") or "").strip()
+        if not sci or sci not in resolved or _absolute_image(bird.get("image")):
+            continue
+        bird["image"] = resolved[sci]
+
+
 def fetch_recent(base: str, timeout: float = 4) -> tuple[list[dict], int | None, str]:
     last_error = ""
     origin = ""
@@ -181,10 +358,7 @@ def fetch_recent(base: str, timeout: float = 4) -> tuple[list[dict], int | None,
             payload = json.loads(body.decode("utf-8", "replace"))
             birds, today = parse_any(payload)
             if birds:
-                for bird in birds:
-                    sci = bird.get("scientificName") or ""
-                    if origin and sci and not bird.get("image"):
-                        bird["image"] = origin + "/api/images/" + urllib.parse.quote(sci)
+                _attach_species_images(birds, origin)
                 return birds, today, ""
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
             last_error = str(exc)

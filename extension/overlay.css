@@ -24,3 +24,11 @@ html.dw-nocursor, html.dw-nocursor * { cursor: none !important; }
 .dw-key { min-width: 58px; height: 58px; border-radius: 12px; background: rgba(255,255,255,.12); color: #fff; font-size: 24px; font-weight: 650; border: 0; }
 .dw-key.wide { flex: 1; max-width: 380px; }
 .dw-key.mid { min-width: 100px; }
+html, body, html body *:not(input):not(textarea):not([contenteditable]) {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+input, textarea, [contenteditable] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}

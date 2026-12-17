@@ -574,10 +574,16 @@
     return "/cam/api/cameras/" + encodeURIComponent(cam.id) + "/snapshot?profile=" + profile + "&t=" + Math.floor((state.previewGen || Date.now()) / 15000);
   }
 
+  function birdLetter(name) {
+    return `<span class="birdmark">${esc((name || "?").slice(0, 1))}</span>`;
+  }
+
   function birdPhoto(bird) {
-    if (state.demo && bird.image) return img(bird.image, "/assets/robin.jpg", bird.name);
-    if (!bird.image) return `<span class="birdmark">${esc((bird.name || "?").slice(0, 1))}</span>`;
-    return `<img src="${esc(bird.image)}" alt="${esc(bird.name || "")}" onerror="this.style.display='none'">`;
+    const name = (bird && bird.name) || "";
+    const src = String((bird && bird.image) || "");
+    if (state.demo && src) return img(src, "/assets/robin.jpg", name);
+    if (!/^https?:\/\//i.test(src)) return birdLetter(name);
+    return `<img src="${esc(src)}" alt="${esc(name)}" onerror="var s=document.createElement('span');s.className='birdmark';s.textContent=(this.alt||'?').slice(0,1);this.replaceWith(s)">`;
   }
 
   function homeCameras() {

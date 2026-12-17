@@ -294,7 +294,7 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
                 self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.1')")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.2')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:
@@ -427,6 +427,68 @@ class SidebarBrowserTests(unittest.TestCase):
                 page.wait_for_selector(".home-still")
                 self.assertEqual(page.locator("#view video").count(), 0)
                 self.assertEqual(page.locator(".home-still .live").count(), 0)
+            finally:
+                browser.close()
+
+    def test_bird_photo_uses_https_and_a_failed_picture_becomes_a_letter(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(viewport={"width": 1366, "height": 768})
+            page = context.new_page()
+            try:
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1#home", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                info = page.evaluate(
+                    """() => {
+                        const main = document.querySelector('.main');
+                        main.dataset.mark = 'stay';
+                        const demo = window.Dalewood.demo;
+                        window.Dalewood.demo = false;
+                        window.Dalewood.birds = {
+                            today: 3,
+                            birds: [
+                                { name: 'Robin', time: '14:52', confidence: 96, image: 'https://upload.wikimedia.org/wikipedia/commons/robin.jpg' },
+                                { name: 'Wren', time: '13:48', confidence: 80, image: '' },
+                                { name: 'Dunnock', time: '13:10', confidence: 70, image: '/api/images/Prunella%20modularis' },
+                            ],
+                        };
+                        window.DalewoodScreen.patchHome();
+                        const root = document.querySelector('[data-home=bird-body]');
+                        const hero = root.querySelector('.hero img');
+                        const before = {
+                            mark: main.dataset.mark,
+                            hero: hero ? hero.getAttribute('src') : '',
+                            marks: [...root.querySelectorAll('.birdmark')].map((el) => el.textContent),
+                            api: [...root.querySelectorAll('img')].some((img) => (img.getAttribute('src') || '').indexOf('/api/images/') !== -1),
+                        };
+                        if (hero && hero.onerror) hero.onerror();
+                        const after = {
+                            imgs: root.querySelectorAll('.hero img').length,
+                            letter: (root.querySelector('.hero .birdmark') || {}).textContent || '',
+                            width: root.querySelector('.hero .birdmark') ? Math.round(parseFloat(getComputedStyle(root.querySelector('.hero .birdmark')).width)) : 0,
+                        };
+                        window.Dalewood.birds.birds[0].image = '';
+                        window.DalewoodScreen.patchHome();
+                        const cleared = (root.querySelector('.hero .birdmark') || {}).textContent || '';
+                        window.Dalewood.birds.birds[0].image = 'https://upload.wikimedia.org/wikipedia/commons/robin.jpg';
+                        window.DalewoodScreen.patchHome();
+                        const restored = (root.querySelector('.hero img') || {}).getAttribute ? root.querySelector('.hero img').getAttribute('src') : '';
+                        window.Dalewood.demo = demo;
+                        return { before, after, cleared, restored, mark: main.dataset.mark };
+                    }"""
+                )
+                self.assertEqual(info["mark"], "stay")
+                self.assertEqual(info["before"]["mark"], "stay")
+                self.assertEqual(info["before"]["hero"], "https://upload.wikimedia.org/wikipedia/commons/robin.jpg")
+                self.assertEqual(info["before"]["marks"], ["W", "D"])
+                self.assertFalse(info["before"]["api"])
+                self.assertEqual(info["after"]["imgs"], 0)
+                self.assertEqual(info["after"]["letter"], "R")
+                self.assertEqual(info["after"]["width"], 72)
+                self.assertEqual(info["cleared"], "R")
+                self.assertEqual(info["restored"], "https://upload.wikimedia.org/wikipedia/commons/robin.jpg")
             finally:
                 browser.close()
 
