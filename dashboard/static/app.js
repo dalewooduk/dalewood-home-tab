@@ -209,12 +209,29 @@
     }
   }
 
+  let blankSyncTimer = 0;
+
   function blankScreen() {
     if (keepsScreenOn(state.route) || state.route === "setup") return;
     if (!state.returnRoute) state.returnRoute = state.route === "screensaver" ? "home" : (state.route || "home");
     state.screenOff = true;
     showBlank();
     if (!state.demo) fetch("/api/system/blank", { method: "POST" }).catch(() => {});
+    armBlankSync();
+  }
+
+  function armBlankSync() {
+    clearInterval(blankSyncTimer);
+    blankSyncTimer = 0;
+    if (!state.screenOff || state.demo) return;
+    blankSyncTimer = setInterval(syncBlankFromServer, 1000);
+  }
+
+  function syncBlankFromServer() {
+    if (!state.screenOff || state.demo) return;
+    fetch("/api/health").then((res) => res.json()).then((data) => {
+      if (state.screenOff && data && data.screenOff === false) wakeFromIdle();
+    }).catch(() => {});
   }
 
   function resumeAfterWake() {
@@ -234,6 +251,8 @@
     if (!wasOff && !wasSaver) return;
     state.screenOff = false;
     hideBlank();
+    clearInterval(blankSyncTimer);
+    blankSyncTimer = 0;
     clearTimeout(saverTimer);
     clearTimeout(offTimer);
     const external = state.externalReturn;
@@ -288,13 +307,22 @@
     }
   }
 
-  window.addEventListener("pointerdown", (event) => {
+  function wakeFromBlankEvent(event) {
     if (!asleep()) return;
     event.preventDefault();
     event.stopPropagation();
     state.swallowUntil = Date.now() + 700;
     wakeFromIdle();
-  }, true);
+  }
+  ["pointerdown", "touchstart", "mousedown"].forEach((type) => {
+    window.addEventListener(type, wakeFromBlankEvent, true);
+    const blank = document.getElementById("powerblank");
+    if (blank) blank.addEventListener(type, wakeFromBlankEvent, true);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) syncBlankFromServer();
+  });
+  window.addEventListener("focus", () => { syncBlankFromServer(); });
   let dragSuppressClick = false;
   window.addEventListener("click", (event) => {
     if (dragSuppressClick) {
@@ -929,7 +957,7 @@
     view.className = "";
     const main = state.grid
       ? `<div class="thumbs cam-picture" style="display:grid;grid-template-columns:1fr 1fr;height:100%">${cams.map((item, i) => thumb(item, i)).join("")}${dayNightBar("float")}</div>`
-      : `<div class="stagecam cam-picture" id="main-stage">${img(camPicture(cam, state.camIndex, "main"), CAM_IMG[state.camIndex % 3], cam.name)}<video id="main-video" autoplay playsinline muted disablepictureinpicture controlslist="nofullscreen" style="display:none"></video><div class="cap">${esc(cam.name || "Camera")}${cam.model ? " · " + esc(cam.model) : ""}</div>${dayNightBar("float")}</div>`;
+      : `<div class="stagecam cam-picture" id="main-stage">${img(camPicture(cam, state.camIndex, "main"), CAM_IMG[state.camIndex % 3], cam.name)}<video id="main-video" autoplay playsinline muted disablepictureinpicture controlslist="nofullscreen" style="display:none"></video><div class="cap">${esc(cam.name || "Camera")}${cam.model ? " · " + esc(cam.model) : ""}</div>${dayNightBar("float")}${fsPad()}</div>`;
     view.innerHTML = `<div class="page">${pageHead("Cameras", "Hikvision PTZ · " + cams.length + " on the network")}
       <div class="campage">
         ${main}
@@ -962,6 +990,16 @@
       </div></div>`;
     if (!state.demo && !state.grid && cam && cam.id) startPlayer(cam, "main");
     loadDayNight(cam && cam.id);
+  }
+
+  function fsPad() {
+    return `<div class="fs-pad" aria-label="Move the camera">
+      <span></span><button type="button" data-ptz="0,1,0" aria-label="Tilt up">${icon("up", 34)}</button><span></span>
+      <button type="button" data-ptz="-1,0,0" aria-label="Pan left">${icon("left", 34)}</button>
+      <span></span>
+      <button type="button" data-ptz="1,0,0" aria-label="Pan right">${icon("right", 34)}</button>
+      <span></span><button type="button" data-ptz="0,-1,0" aria-label="Tilt down">${icon("down", 34)}</button><span></span>
+    </div>`;
   }
 
   function dayNightBar(where) {
@@ -1436,41 +1474,224 @@
     } catch (err) { toast(err.message); }
   }
 
+  const PLAYER_BACKOFF_MS = [2000, 4000, 8000, 15000];
+  const PLAYER_STALL_MS = 10000;
+  const PLAYER_POLL_MS = 4000;
+  const PLAYER_DISCONNECT_GRACE_MS = 4000;
+
   function startPlayer(cam, profile) {
     const video = document.getElementById("main-video");
     if (!video) return;
-    let stopped = false;
-    state.players.push(() => { stopped = true; video.srcObject = null; });
-    const run = async () => {
+    const session = {
+      stopped: false,
+      gen: 0,
+      pc: null,
+      timers: [],
+      stallTimer: 0,
+      reconnectTimer: 0,
+      disconnectTimer: 0,
+      backoff: 0,
+      lastTime: 0,
+      lastFrames: 0,
+      lastBytes: 0,
+      lastAdvance: Date.now(),
+      warned: false,
+    };
+
+    function later(fn, ms) {
+      const id = setTimeout(fn, ms);
+      session.timers.push(id);
+      return id;
+    }
+    function clearPending() {
+      session.timers.forEach((id) => { clearTimeout(id); });
+      session.timers = [];
+      session.reconnectTimer = 0;
+      session.disconnectTimer = 0;
+    }
+    function closePeer() {
+      const pc = session.pc;
+      session.pc = null;
+      if (pc) {
+        pc.oniceconnectionstatechange = null;
+        pc.onconnectionstatechange = null;
+        pc.ontrack = null;
+        try { pc.close(); } catch (err) { /* already closed */ }
+      }
+      try { video.pause(); } catch (err) { /* already gone */ }
+      const src = video.srcObject;
+      if (src && src.getTracks) src.getTracks().forEach((track) => { try { track.stop(); } catch (err) { /* ignore */ } });
+      video.srcObject = null;
+    }
+    function stop() {
+      session.stopped = true;
+      session.gen += 1;
+      clearPending();
+      if (session.stallTimer) {
+        clearInterval(session.stallTimer);
+        session.stallTimer = 0;
+      }
+      closePeer();
+    }
+    state.players.push(stop);
+
+    function nextBackoff() {
+      const wait = PLAYER_BACKOFF_MS[Math.min(session.backoff, PLAYER_BACKOFF_MS.length - 1)];
+      session.backoff += 1;
+      return wait;
+    }
+    function scheduleReconnect() {
+      if (session.stopped || session.reconnectTimer) return;
+      session.gen += 1;
+      clearPending();
+      closePeer();
+      session.reconnectTimer = later(() => {
+        session.reconnectTimer = 0;
+        connect();
+      }, nextBackoff());
+    }
+    function connectionLost(pc) {
+      const ice = pc.iceConnectionState;
+      const conn = pc.connectionState;
+      return ice === "disconnected" || ice === "failed" || ice === "closed"
+        || conn === "disconnected" || conn === "failed" || conn === "closed";
+    }
+    function watchConnection(pc) {
+      const onState = () => {
+        if (session.stopped || session.pc !== pc) return;
+        const ice = pc.iceConnectionState;
+        const conn = pc.connectionState;
+        if (ice === "failed" || ice === "closed" || conn === "failed" || conn === "closed") {
+          scheduleReconnect();
+          return;
+        }
+        if (ice === "disconnected" || conn === "disconnected") {
+          if (session.disconnectTimer) return;
+          session.disconnectTimer = later(() => {
+            session.disconnectTimer = 0;
+            if (session.stopped || session.pc !== pc) return;
+            if (connectionLost(pc)) scheduleReconnect();
+          }, PLAYER_DISCONNECT_GRACE_MS);
+          return;
+        }
+        if (session.disconnectTimer) {
+          clearTimeout(session.disconnectTimer);
+          session.disconnectTimer = 0;
+        }
+      };
+      pc.oniceconnectionstatechange = onState;
+      pc.onconnectionstatechange = onState;
+    }
+    async function checkStall() {
+      if (session.stopped || !session.pc || session.reconnectTimer) return;
+      const pc = session.pc;
+      const now = Date.now();
+      const current = Number(video.currentTime) || 0;
+      let frames = session.lastFrames;
+      let bytes = session.lastBytes;
+      try {
+        const stats = await pc.getStats();
+        stats.forEach((row) => {
+          if (row.type === "inbound-rtp" && (row.kind === "video" || row.mediaType === "video" || !row.kind)) {
+            if (typeof row.framesDecoded === "number") frames = row.framesDecoded;
+            if (typeof row.bytesReceived === "number") bytes = row.bytesReceived;
+          }
+        });
+      } catch (err) { /* stats are optional */ }
+      if (session.stopped || session.pc !== pc) return;
+      const advanced = current > session.lastTime + 0.05 || frames > session.lastFrames || bytes > session.lastBytes;
+      if (advanced) {
+        session.lastTime = current;
+        session.lastFrames = frames;
+        session.lastBytes = bytes;
+        session.lastAdvance = now;
+        session.backoff = 0;
+        return;
+      }
+      if (now - session.lastAdvance >= PLAYER_STALL_MS) {
+        session.lastAdvance = now;
+        scheduleReconnect();
+      }
+    }
+    async function connect() {
+      if (session.stopped) return;
+      const gen = session.gen;
+      closePeer();
       try {
         const info = await api("/cam/api/cameras/" + encodeURIComponent(cam.id) + "/stream", { method: "POST", body: { profile } });
-        if (stopped) return;
-        await playWebRTC(video, info.name);
+        if (session.stopped || gen !== session.gen) return;
+        await playWebRTC(video, info.name, session, watchConnection, () => session.stopped || gen !== session.gen);
+        if (session.stopped || gen !== session.gen) {
+          closePeer();
+          return;
+        }
         video.style.display = "block";
-        const imgEl = video.parentElement.querySelector("img");
+        const imgEl = video.parentElement && video.parentElement.querySelector("img");
         if (imgEl) imgEl.style.display = "none";
+        session.lastAdvance = Date.now();
+        session.lastTime = Number(video.currentTime) || 0;
+        session.lastFrames = 0;
+        session.lastBytes = 0;
       } catch (err) {
-        if (!stopped) toast("The live picture is not up yet. The still photo stays until it is.");
+        if (session.stopped || gen !== session.gen) return;
+        if (!session.warned) {
+          session.warned = true;
+          toast("The live picture is not up yet. The still photo stays until it is.");
+        }
+        scheduleReconnect();
       }
-    };
-    run();
+    }
+
+    session.stallTimer = setInterval(() => { checkStall(); }, PLAYER_POLL_MS);
+    connect();
   }
 
-  function playWebRTC(video, name) {
+  function playWebRTC(video, name, session, watchConnection, isStopped) {
     return new Promise((resolve, reject) => {
       const pc = new RTCPeerConnection({ iceServers: [] });
+      session.pc = pc;
+      let settled = false;
+      let trackWait = 0;
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(trackWait);
+        if (err) reject(err);
+        else resolve();
+      };
       pc.addTransceiver("video", { direction: "recvonly" });
-      pc.ontrack = (ev) => { video.srcObject = ev.streams[0]; video.play().catch(() => {}); resolve(); };
+      pc.ontrack = (ev) => {
+        video.srcObject = ev.streams[0];
+        video.play().catch(() => {});
+        finish();
+      };
+      watchConnection(pc);
+      trackWait = setTimeout(() => {
+        if (!settled && !isStopped()) finish(new Error("no track"));
+      }, 8000);
+      session.timers.push(trackWait);
       pc.createOffer().then((offer) => pc.setLocalDescription(offer)).then(() => new Promise((r) => setTimeout(r, 400))).then(() => {
+        if (isStopped()) {
+          try { pc.close(); } catch (err) { /* ignore */ }
+          finish(new Error("stopped"));
+          return null;
+        }
         return fetch("/cam/rtc/api/webrtc?src=" + encodeURIComponent(name), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ type: "offer", sdp: pc.localDescription.sdp }),
         });
-      }).then((res) => res.ok ? res.json() : Promise.reject(new Error("video"))).then((answer) => {
+      }).then((res) => {
+        if (!res) return null;
+        return res.ok ? res.json() : Promise.reject(new Error("video"));
+      }).then((answer) => {
+        if (!answer || isStopped()) return null;
         return pc.setRemoteDescription({ type: "answer", sdp: answer.sdp || "" });
-      }).catch(reject);
-      state.players.push(() => pc.close());
+      }).catch((err) => {
+        try { pc.close(); } catch (closeErr) { /* ignore */ }
+        if (session.pc === pc) session.pc = null;
+        finish(err);
+      });
     });
   }
 
@@ -1660,8 +1881,9 @@
     state.pointerDown = true;
     const parts = pad.dataset.ptz.split(",").map(Number);
     const speed = ptzSpeed();
+    pad.classList.add("held");
     sendPtz(parts[0] * speed, parts[1] * speed, parts[2] * speed);
-    const stop = () => { state.pointerDown = false; sendPtz(0, 0, 0); };
+    const stop = () => { pad.classList.remove("held"); state.pointerDown = false; sendPtz(0, 0, 0); };
     window.addEventListener("pointerup", stop, { once: true });
     window.addEventListener("pointercancel", stop, { once: true });
   }
@@ -1850,6 +2072,9 @@
       arm() { armIdle(true); },
       setMinute(ms) { state.msPerMinute = ms; },
       dark() { return state.screenOff; },
+      blank() { blankScreen(); },
+      wake() { wakeFromIdle(); },
+      sync() { syncBlankFromServer(); },
       patchHome,
     };
     document.documentElement.dataset.ready = "1";

@@ -22,6 +22,11 @@ if [ -z "$user" ] || [ "$user" = "root" ]; then
   write_status error "The update does not know which account to use."
   exit 1
 fi
+for group in input video; do
+  if getent group "$group" >/dev/null 2>&1; then
+    usermod -aG "$group" "$user" >/dev/null 2>&1 || true
+  fi
+done
 if [ ! -x /usr/local/bin/dalewood-home-tab ]; then
   write_status error "Dalewood Home Tab is not installed on this Pi."
   exit 1

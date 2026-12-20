@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 from pathlib import Path
 
@@ -145,6 +146,65 @@ def _sysfs_brightness(percent: int) -> bool:
         except (OSError, ValueError):
             continue
     return wrote
+
+
+def input_root() -> Path:
+    override = os.environ.get("DALEWOOD_INPUT_DIR", "").strip()
+    return Path(override) if override else Path("/dev/input")
+
+
+def input_event_paths(root: Path | None = None) -> list[Path]:
+    """Readable touch/mouse event nodes. Empty when the folder is missing."""
+    folder = Path(root) if root is not None else input_root()
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return []
+    found = []
+    for path in entries:
+        if not path.name.startswith("event"):
+            continue
+        try:
+            mode = path.stat().st_mode
+        except OSError:
+            continue
+        if stat.S_ISCHR(mode) or stat.S_ISFIFO(mode):
+            found.append(path)
+    return found
+
+
+def open_input_devices(root: Path | None = None) -> list[int]:
+    """Open event nodes non-blocking. Skip anything this account cannot read."""
+    handles = []
+    for path in input_event_paths(root):
+        try:
+            handles.append(os.open(str(path), os.O_RDONLY | os.O_NONBLOCK))
+        except OSError:
+            continue
+    return handles
+
+
+def close_input_devices(handles: list[int]) -> None:
+    for handle in handles:
+        try:
+            os.close(handle)
+        except OSError:
+            continue
+
+
+def drain_input_devices(handles: list[int]) -> bool:
+    """Return True if any watched device produced bytes."""
+    saw = False
+    for handle in handles:
+        try:
+            chunk = os.read(handle, 4096)
+        except BlockingIOError:
+            continue
+        except OSError:
+            continue
+        if chunk:
+            saw = True
+    return saw
 
 
 def brightness_set(percent: int, allow_off: bool = False) -> str:
