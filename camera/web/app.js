@@ -798,11 +798,13 @@ function startPlayer(video, cam, profile, preferWebRTC) {
     const liveName = profile === "sub" ? "Sub stream" : "Main stream";
     if (badge) badge.textContent = kind === "live" ? liveName : text;
   };
+  const backoffMs = [2000, 4000, 8000, 15000];
   const loop = async () => {
     let attempt = 0;
+    let played = false;
     while (!stopped) {
       attempt++;
-      set(attempt === 1 ? "Starting…" : "Reconnecting…", "wait");
+      set(attempt === 1 && !played ? "Starting…" : "Reconnecting…", "wait");
       try {
         const info = await api(`/api/cameras/${cam.id}/stream`, { method: "POST", body: { profile } });
         if (stopped) return;
@@ -822,9 +824,15 @@ function startPlayer(video, cam, profile, preferWebRTC) {
           }
         }
         if (stopped) return;
+        played = true;
+        attempt = 0;
+        set("Reconnecting…", "wait");
+        await sleep(backoffMs[0]);
       } catch (e) {
         if (stopped) return;
-        const pause = e.retryAfter ? Math.min(Math.max(e.retryAfter, 15), 1800) : Math.min(8, 0.7 * attempt);
+        const pause = e.retryAfter
+          ? Math.min(Math.max(e.retryAfter, 15), 1800)
+          : backoffMs[Math.min(Math.max(attempt - 1, 0), backoffMs.length - 1)] / 1000;
         set(e.retryAfter ? e.message : "Reconnecting…", "bad");
         await sleep(pause * 1000);
       }
@@ -950,17 +958,87 @@ function playWebRTC(video, name, isStopped) {
   return new Promise((resolve, reject) => {
     const pc = new RTCPeerConnection({ iceServers: [] });
     let settled = false;
-    const fail = (e) => { if (settled) return; settled = true; pc.close(); reject(e); };
-    const end = () => { if (settled) return; settled = true; pc.close(); resolve(); };
+    let stopTimer = 0;
+    let disconnectTimer = 0;
+    let stallTimer = 0;
+    let lastTime = 0;
+    let lastFrames = 0;
+    let lastBytes = 0;
+    let lastAdvance = Date.now();
+    const clearWatch = () => {
+      if (stopTimer) { clearInterval(stopTimer); stopTimer = 0; }
+      if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = 0; }
+      if (stallTimer) { clearInterval(stallTimer); stallTimer = 0; }
+    };
+    const dropPeer = () => {
+      clearWatch();
+      pc.oniceconnectionstatechange = null;
+      pc.onconnectionstatechange = null;
+      try { pc.close(); } catch { /* already closed */ }
+      const src = video.srcObject;
+      if (src && src.getTracks) src.getTracks().forEach((track) => { try { track.stop(); } catch { /* ignore */ } });
+      if (video.srcObject === src) video.srcObject = null;
+    };
+    const fail = (e) => { if (settled) return; settled = true; dropPeer(); reject(e); };
+    const end = () => { if (settled) return; settled = true; dropPeer(); resolve(); };
+    const lost = () => {
+      const ice = pc.iceConnectionState;
+      const conn = pc.connectionState;
+      return ice === "disconnected" || ice === "failed" || ice === "closed"
+        || conn === "disconnected" || conn === "failed" || conn === "closed";
+    };
+    const onState = () => {
+      if (settled) return;
+      const ice = pc.iceConnectionState;
+      const conn = pc.connectionState;
+      if (ice === "failed" || ice === "closed" || conn === "failed" || conn === "closed") {
+        end();
+        return;
+      }
+      if (ice === "disconnected" || conn === "disconnected") {
+        if (disconnectTimer) return;
+        disconnectTimer = setTimeout(() => {
+          disconnectTimer = 0;
+          if (!settled && lost()) end();
+        }, 4000);
+        return;
+      }
+      if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = 0; }
+    };
     pc.addTransceiver("video", { direction: "recvonly" });
     pc.ontrack = (ev) => {
       video.srcObject = ev.streams[0];
       video.play().catch(() => {});
+      lastAdvance = Date.now();
+      lastTime = Number(video.currentTime) || 0;
     };
-    pc.addEventListener("connectionstatechange", () => {
-      const st = pc.connectionState;
-      if (st === "failed" || st === "disconnected" || st === "closed") end();
-    });
+    pc.addEventListener("iceconnectionstatechange", onState);
+    pc.addEventListener("connectionstatechange", onState);
+    stallTimer = setInterval(async () => {
+      if (settled || isStopped()) return;
+      const current = Number(video.currentTime) || 0;
+      let frames = lastFrames;
+      let bytes = lastBytes;
+      try {
+        const stats = await pc.getStats();
+        stats.forEach((row) => {
+          if (row.type === "inbound-rtp" && (row.kind === "video" || row.mediaType === "video" || !row.kind)) {
+            if (typeof row.framesDecoded === "number") frames = row.framesDecoded;
+            if (typeof row.bytesReceived === "number") bytes = row.bytesReceived;
+          }
+        });
+      } catch { /* stats are optional */ }
+      if (settled) return;
+      const advanced = current > lastTime + 0.05 || frames > lastFrames || bytes > lastBytes;
+      if (advanced) {
+        lastTime = current;
+        lastFrames = frames;
+        lastBytes = bytes;
+        lastAdvance = Date.now();
+        return;
+      }
+      if (Date.now() - lastAdvance >= 10000) end();
+    }, 4000);
     (async () => {
       try {
         const offer = await pc.createOffer();
@@ -984,7 +1062,7 @@ function playWebRTC(video, name, isStopped) {
         setTimeout(() => { if (!video.srcObject && !settled) fail(new Error("no track")); }, 4000);
       } catch (e) { fail(e); }
     })();
-    const timer = setInterval(() => { if (isStopped()) { clearInterval(timer); end(); } }, 250);
+    stopTimer = setInterval(() => { if (isStopped()) end(); }, 250);
   });
 }
 

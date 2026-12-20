@@ -200,6 +200,8 @@ if [ -d /sys/class/backlight ]; then
 fi
 udevadm control --reload-rules >/dev/null 2>&1 || true
 
+# input lets the dashboard read the touch screen while the backlight is off.
+# video lets it restore the panel if brightnessctl is missing.
 for group in bluetooth netdev video audio render input; do
   if getent group "$group" >/dev/null; then
     usermod -aG "$group" "$TARGET_USER" || true

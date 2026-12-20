@@ -9,6 +9,7 @@ StartLimitBurst=4
 Type=simple
 User=@USER@
 Group=@USER@
+SupplementaryGroups=input video
 WorkingDirectory=/opt/dalewood-home-tab
 Environment=PYTHONUNBUFFERED=1
 Environment=DALEWOOD_PORT=8090

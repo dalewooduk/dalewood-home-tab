@@ -249,6 +249,14 @@ class SidebarBrowserTests(unittest.TestCase):
                 page.touchscreen.tap(680, 400)
                 page.wait_for_function("() => location.hash === '#home'", timeout=3000)
                 self.assertFalse(page.evaluate("() => document.getElementById('powerblank').classList.contains('on')"))
+                page.evaluate("() => window.DalewoodScreen.blank()")
+                page.wait_for_function("() => document.getElementById('powerblank').classList.contains('on')")
+                page.locator("#powerblank").dispatch_event("mousedown")
+                page.wait_for_function("() => !document.getElementById('powerblank').classList.contains('on')", timeout=2000)
+                page.evaluate("() => window.DalewoodScreen.blank()")
+                page.wait_for_function("() => document.getElementById('powerblank').classList.contains('on')")
+                page.locator("#powerblank").dispatch_event("touchstart")
+                page.wait_for_function("() => !document.getElementById('powerblank').classList.contains('on')", timeout=2000)
                 self.assertFalse(page.evaluate("() => document.getElementById('panel').classList.contains('open')"))
                 self.assertFalse(page.evaluate("() => window.DalewoodScreen.dark()"))
                 page.wait_for_function("() => window.__weather > 0", timeout=3000)
@@ -294,7 +302,7 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
                 self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.2')")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.3')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:
@@ -352,7 +360,68 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertFalse(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
                 page.mouse.up()
 
-                page.goto(f"http://127.0.0.1:{self.port}/?demo=1#eufy", wait_until="domcontentloaded")
+                self.assertEqual(page.locator(".fs-pad").count(), 1)
+                self.assertFalse(page.locator(".fs-pad").is_visible())
+                page.locator("[data-act=fullscreen]").evaluate("el => el.click()")
+                self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                pad = page.locator(".fs-pad")
+                self.assertTrue(pad.is_visible())
+                self.assertEqual(pad.locator("[data-ptz]").count(), 4)
+                self.assertEqual(
+                    pad.locator("[data-ptz]").evaluate_all("els => els.map(el => el.dataset.ptz)"),
+                    ["0,1,0", "-1,0,0", "1,0,0", "0,-1,0"],
+                )
+                self.assertEqual(pad.locator("[data-ptz='0,0,1'], [data-ptz='0,0,-1'], .home, .pset").count(), 0)
+                style = pad.locator("[data-ptz='0,1,0']").evaluate(
+                    """el => {
+                        const css = getComputedStyle(el);
+                        return { bg: css.backgroundColor, color: css.color };
+                    }"""
+                )
+                self.assertIn("rgba(0, 0, 0, 0.28)", style["bg"])
+                self.assertTrue("0.7" in style["color"] or "0.70" in style["color"])
+                box = pad.bounding_box()
+                exit_box = page.locator("#fs-exit").bounding_box()
+                handle = self._handle_point(page)
+                self.assertGreater(box["x"], 80)
+                self.assertGreater(box["y"], exit_box["y"] + exit_box["height"])
+                self.assertGreater(box["x"], handle["x"] + 40)
+                page.evaluate(
+                    """() => {
+                        window.Dalewood.demo = false;
+                        window.Dalewood.cameras = [{ id: "yard", name: "Yard" }];
+                        window.Dalewood.camIndex = 0;
+                        window.__ptz = [];
+                        const orig = window.fetch.bind(window);
+                        window.fetch = (input, opts) => {
+                            if (String(input).includes("/ptz")) {
+                                window.__ptz.push(JSON.parse((opts && opts.body) || "{}"));
+                                return Promise.resolve(new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
+                            }
+                            return orig(input, opts);
+                        };
+                    }"""
+                )
+                up = pad.locator("[data-ptz='0,1,0']")
+                up_box = up.bounding_box()
+                page.mouse.move(up_box["x"] + up_box["width"] / 2, up_box["y"] + up_box["height"] / 2)
+                page.mouse.down()
+                page.wait_for_timeout(850)
+                self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                page.mouse.up()
+                page.wait_for_function("() => window.__ptz.length >= 2")
+                moves = page.evaluate("() => window.__ptz")
+                self.assertGreater(moves[0]["tilt"], 0)
+                self.assertEqual(moves[-1], {"pan": 0, "tilt": 0, "zoom": 0})
+                page.touchscreen.tap(up_box["x"] + up_box["width"] / 2, up_box["y"] + up_box["height"] / 2)
+                page.touchscreen.tap(up_box["x"] + up_box["width"] / 2, up_box["y"] + up_box["height"] / 2)
+                page.wait_for_timeout(80)
+                self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                page.locator("#fs-exit").click()
+                self.assertFalse(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                self.assertFalse(page.locator(".fs-pad").is_visible())
+
+                page.goto(f"http://127.0.0.1:{self.port}/?demo=1&reload=eufy#eufy", wait_until="domcontentloaded")
                 page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
                 self.assertEqual(page.evaluate("() => location.hash"), "#home")
                 self.assertEqual(page.locator("#view iframe").count(), 0)

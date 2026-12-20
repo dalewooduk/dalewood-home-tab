@@ -35,6 +35,7 @@ _history_path: Path
 _photo_cache: Path
 _frame_cache: dict[str, tuple[float, dict]] = {}
 _screen = {"forced_off": False, "idle_off": False, "woken": False, "saved": 80}
+_wake_watch = True
 _preview_lock = threading.Lock()
 _previews: dict[str, dict] = {}
 PREVIEW_MAX_AGE = 170
@@ -50,8 +51,10 @@ def main() -> None:
     _history_path = path.parent / "weather-history.json"
     _photo_cache = path.parent / "photos"
     port = int(os.environ.get("DALEWOOD_PORT", "8090"))
+    _restore_on_boot()
     threading.Thread(target=_camera_sync_loop, name="camera-sync", daemon=True).start()
     threading.Thread(target=_schedule_loop, name="screen-schedule", daemon=True).start()
+    threading.Thread(target=_input_wake_loop, name="input-wake", daemon=True).start()
     threading.Thread(target=_sample_loop, name="weather-sample", daemon=True).start()
     if os.environ.get("DALEWOOD_NO_DISCOVER") != "1":
         threading.Thread(target=_discover_once, name="gateway-discover", daemon=True).start()
@@ -219,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
                 "version": __version__,
                 "cameras": _camera_up(),
                 "speaker": hostops.service_active("raspotify"),
+                "screenOff": bool(_screen["idle_off"] or _screen["forced_off"]),
             },
         )
 
@@ -991,6 +995,50 @@ def idle_settings(display: dict | None) -> dict:
         "screenOffMinutes": num("screenOffMinutes", 10),
         "keepAwake": keep,
     }
+
+
+def _screen_is_off() -> bool:
+    return bool(_screen["idle_off"] or _screen["forced_off"])
+
+
+def _restore_on_boot() -> None:
+    """A restart must not leave the Touch Display at 0% from the last blank."""
+    try:
+        cfg = _store.snapshot()
+        level = int((cfg.get("display") or {}).get("brightness") or 80)
+    except Exception:
+        level = 80
+    try:
+        hostops.brightness_set(level)
+    except Exception:
+        return
+
+
+def _input_wake_loop() -> None:
+    """Wake the backlight from OS touch/mouse even if Chromium is frozen."""
+    while _wake_watch:
+        try:
+            if not _screen_is_off():
+                time.sleep(0.35)
+                continue
+            handles = hostops.open_input_devices()
+            if not handles:
+                time.sleep(0.5)
+                continue
+            try:
+                hostops.drain_input_devices(handles)
+                while _screen_is_off():
+                    readable, _, _ = select.select(handles, [], [], 0.4)
+                    if not readable:
+                        continue
+                    hostops.drain_input_devices(readable)
+                    if _screen_is_off():
+                        _wake_screen()
+                    break
+            finally:
+                hostops.close_input_devices(handles)
+        except Exception:
+            time.sleep(0.5)
 
 
 def _schedule_loop() -> None:

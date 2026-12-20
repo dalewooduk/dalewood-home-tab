@@ -150,6 +150,15 @@ class PersistenceTests(unittest.TestCase):
         self.assertNotIn("max-old-space-size=96", kiosk)
         self.assertIn("SingletonLock", kiosk)
         self.assertIn("oom_score_adj", kiosk)
+        self.assertIn("wake_backlight", kiosk)
+        self.assertIn("/api/system/wake", kiosk)
+        self.assertIn("brightnessctl set 80%", kiosk)
+        self.assertIn("keep_display_awake", kiosk)
+        self.assertIn("xset -dpms", kiosk)
+        self.assertNotIn("--ozone-platform", kiosk)
+        self.assertIn("for group in bluetooth netdev video audio render input", install)
+        self.assertIn("input video", (root / "systemd" / "dalewood-home-tab.service").read_text(encoding="utf-8"))
+        self.assertIn("usermod -aG", (root / "scripts" / "apply-update.sh").read_text(encoding="utf-8"))
         self.assertIn("zram", install)
         self.assertIn("MemoryMax", (root / "systemd" / "dalewood-home-tab.service").read_text(encoding="utf-8"))
         self.assertIn("config.json", cli)
@@ -298,14 +307,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.3"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.4"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.2")
+            self.assertEqual(data["current"], "1.0.3")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.2"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.3"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -481,7 +490,7 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.2")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.3")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]
@@ -513,6 +522,18 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertIn("swallowUntil", js)
         self.assertIn("keep-cameras", js)
         self.assertIn("state.screenOff", js)
+        self.assertIn("touchstart", js)
+        self.assertIn("mousedown", js)
+        self.assertIn("syncBlankFromServer", js)
+        self.assertIn("pc.close()", js)
+        self.assertIn("oniceconnectionstatechange", js)
+        self.assertIn("framesDecoded", js)
+        self.assertIn("PLAYER_STALL_MS = 10000", js)
+        self.assertIn("PLAYER_DISCONNECT_GRACE_MS = 4000", js)
+        cam_js = (Path(__file__).resolve().parents[1] / "camera" / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("iceconnectionstatechange", cam_js)
+        self.assertIn("framesDecoded", cam_js)
+        self.assertIn("srcObject = null", cam_js)
 
     def test_screensaver_pictures_are_shrunk(self):
         from dashboard import images
@@ -528,6 +549,84 @@ class BirdyAndGatewayTests(unittest.TestCase):
         opened = Image.open(io.BytesIO(small))
         self.assertLessEqual(opened.size[0], 1280)
         self.assertLessEqual(opened.size[1], 800)
+
+
+class ScreenWakeTests(unittest.TestCase):
+    def test_input_helpers_degrade_without_devices(self):
+        missing = Path("/no/such/dalewood-input")
+        self.assertEqual(hostops.input_event_paths(missing), [])
+        self.assertEqual(hostops.open_input_devices(missing), [])
+        hostops.close_input_devices([])
+        self.assertFalse(hostops.drain_input_devices([]))
+
+    def test_health_reports_blank_and_wake(self):
+        tmp = tempfile.TemporaryDirectory()
+        path = Path(tmp.name) / "config.json"
+        previous = getattr(server_mod, "_store", None)
+        server_mod._store = Store(path)
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            blank = urllib.request.Request(f"http://127.0.0.1:{port}/api/system/blank", data=b"{}", method="POST")
+            with urllib.request.urlopen(blank, timeout=5) as res:
+                self.assertEqual(res.status, 200)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as res:
+                health = json.loads(res.read())
+            self.assertTrue(health["screenOff"])
+            wake = urllib.request.Request(f"http://127.0.0.1:{port}/api/system/wake", data=b"{}", method="POST")
+            with urllib.request.urlopen(wake, timeout=5) as res:
+                self.assertEqual(res.status, 200)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as res:
+                health = json.loads(res.read())
+            self.assertFalse(health["screenOff"])
+        finally:
+            httpd.shutdown()
+            tmp.cleanup()
+            if previous is not None:
+                server_mod._store = previous
+            server_mod._screen["idle_off"] = False
+            server_mod._screen["forced_off"] = False
+
+    def test_touch_on_an_input_node_wakes_the_blanked_screen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = Path(tmp) / "event0"
+            os.mkfifo(fifo)
+            previous = os.environ.get("DALEWOOD_INPUT_DIR")
+            os.environ["DALEWOOD_INPUT_DIR"] = tmp
+            server_mod._screen["idle_off"] = True
+            server_mod._screen["forced_off"] = False
+            server_mod._wake_watch = True
+            worker = threading.Thread(target=server_mod._input_wake_loop, daemon=True)
+            worker.start()
+            writer = None
+            try:
+                deadline = time.time() + 2
+                while time.time() < deadline:
+                    try:
+                        writer = os.open(str(fifo), os.O_WRONLY | os.O_NONBLOCK)
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                self.assertIsNotNone(writer)
+                time.sleep(0.15)
+                os.write(writer, b"\0" * 24)
+                deadline = time.time() + 2
+                while time.time() < deadline and server_mod._screen["idle_off"]:
+                    time.sleep(0.05)
+                self.assertFalse(server_mod._screen["idle_off"])
+            finally:
+                server_mod._wake_watch = False
+                server_mod._screen["idle_off"] = False
+                server_mod._screen["forced_off"] = False
+                server_mod._wake_watch = True
+                if writer is not None:
+                    os.close(writer)
+                if previous is None:
+                    os.environ.pop("DALEWOOD_INPUT_DIR", None)
+                else:
+                    os.environ["DALEWOOD_INPUT_DIR"] = previous
 
 
 class PreviewTests(unittest.TestCase):

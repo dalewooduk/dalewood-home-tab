@@ -12,6 +12,48 @@ fi
 
 export HOME="${HOME:-/home/${USER}}"
 
+wake_backlight() {
+  # A crashed or restarted window must never leave the Touch Display stuck black.
+  if curl -fsS --max-time 2 -X POST "http://127.0.0.1:8090/api/system/wake" >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v brightnessctl >/dev/null 2>&1; then
+    brightnessctl set 80% >/dev/null 2>&1 || sudo -n brightnessctl set 80% >/dev/null 2>&1 || true
+  fi
+  for device in /sys/class/backlight/*/brightness; do
+    [ -w "$device" ] || continue
+    max_file="$(dirname "$device")/max_brightness"
+    max=255
+    if [ -r "$max_file" ]; then
+      max="$(cat "$max_file" 2>/dev/null || echo 255)"
+    fi
+    level=$(( max * 80 / 100 ))
+    [ "$level" -lt 1 ] && level=1
+    echo "$level" > "$device" 2>/dev/null || true
+  done
+}
+
+keep_display_awake() {
+  # Stop the desktop blanker / DPMS from powering down the DSI panel.
+  # Do not force a Chromium platform flag: that has broken Wayland touch.
+  if [ -n "${DISPLAY:-}" ] && command -v xset >/dev/null 2>&1; then
+    xset s off >/dev/null 2>&1 || true
+    xset s noblank >/dev/null 2>&1 || true
+    xset -dpms >/dev/null 2>&1 || true
+  fi
+  if command -v wlopm >/dev/null 2>&1; then
+    wlopm --on '*' >/dev/null 2>&1 || true
+  fi
+  if command -v wlr-randr >/dev/null 2>&1; then
+    wlr-randr 2>/dev/null | awk '/^[^[:space:]]/ { print $1 }' | while read -r output; do
+      [ -n "$output" ] && wlr-randr --output "$output" --on >/dev/null 2>&1 || true
+    done
+  fi
+  for dpms in /sys/class/drm/card*-DSI-*/dpms /sys/class/drm/card*-HDMI-A-*/dpms; do
+    [ -w "$dpms" ] && echo on > "$dpms" 2>/dev/null || true
+  done
+}
+
 if command -v wlr-randr >/dev/null 2>&1; then
   sleep 1
   wlr-randr 2>/dev/null | awk '
@@ -35,8 +77,13 @@ for _ in $(seq 1 90); do
 done
 if [ "$ready" -ne 1 ]; then
   echo "Dalewood Home Tab did not start. Not opening a browser."
+  wake_backlight
+  keep_display_awake
   exit 1
 fi
+
+wake_backlight
+keep_display_awake
 
 browser=""
 # Prefer the Raspberry Pi Chromium wrapper. It already sets Wayland and touch.
@@ -99,6 +146,8 @@ args=(
 
 fails=0
 while [ "$fails" -lt 4 ]; do
+  wake_backlight
+  keep_display_awake
   start=$(date +%s)
   "$browser" "${args[@]}" "http://127.0.0.1:8090/" &
   cpid=$!
@@ -112,7 +161,10 @@ while [ "$fails" -lt 4 ]; do
   fi
   fails=$((fails + 1))
   echo "The window closed after ${ran} seconds (attempt ${fails}). Waiting so the Pi can recover."
+  wake_backlight
   sleep $((15 * fails))
 done
+wake_backlight
+keep_display_awake
 echo "Stopped opening the window. The Pi is left usable. From another computer, update, then reboot."
 exit 1
