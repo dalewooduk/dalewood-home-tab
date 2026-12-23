@@ -204,7 +204,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("PREVIEW_CACHE_CAP = 8", server)
         self.assertIn("MALLOC_ARENA_MAX=2", (Path(__file__).resolve().parents[1] / "systemd" / "dalewood-home-tab.service").read_text(encoding="utf-8"))
         self.assertIn("watchingLive", js)
-        self.assertIn('camQuality: "light"', js)
+        self.assertIn('camQuality: "hd"', js)
         self.assertIn('data-quality="light"', js)
         self.assertIn('data-quality="hd"', js)
         self.assertIn("/stream?profile=", js)
@@ -326,14 +326,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.6"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.7"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.5")
+            self.assertEqual(data["current"], "1.0.6")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.5"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.6"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -378,6 +378,36 @@ class BirdyAndGatewayTests(unittest.TestCase):
         text = "192.168.1.50 dev eth0 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n192.168.1.80 dev eth0 lladdr 11:22:33:44:55:66 STALE\n"
         self.assertEqual(discover.parse_arp(text, "aa-bb-cc-dd-ee-ff"), "192.168.1.50")
         self.assertEqual(discover.parse_arp(text, "00:00:00:00:00:00"), "")
+
+    def test_lan_scan_accepts_ipv4_only(self):
+        from unittest.mock import patch
+
+        ula = "fd12:3456:789a::1"
+        link = "fe80::1"
+        loop6 = "::1"
+        lan = "192.168.1.50"
+        for ip in (ula, link, loop6, "fe80::1%eth0"):
+            self.assertFalse(discover.is_private(ip), ip)
+            self.assertFalse(discover._probe_ok(ip), ip)
+            self.assertEqual(discover.hosts_on_same_lan(ip), [], ip)
+        self.assertTrue(discover.is_private(lan))
+        self.assertTrue(discover._probe_ok(lan))
+        self.assertTrue(discover._probe_ok("127.0.0.1"))
+        hosts = discover.hosts_on_same_lan(lan)
+        self.assertEqual(len(hosts), 253)
+        self.assertNotIn(lan, hosts)
+        self.assertIn("192.168.1.1", hosts)
+        self.assertLessEqual(len(hosts) + 1, 512)
+
+        class FakeHost:
+            stdout = f"{ula} {link} {loop6} {lan} 8.8.8.8\n"
+
+        with patch.object(discover.subprocess, "run", return_value=FakeHost()):
+            found = discover.local_addresses()
+        self.assertEqual(found, [lan])
+        self.assertNotIn(ula, found)
+        self.assertNotIn(link, found)
+        self.assertNotIn(loop6, found)
 
     def test_gateway_probe_accepts_livedata(self):
         class GatewayHandler(BaseHTTPRequestHandler):
@@ -509,7 +539,7 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.5")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.6")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]
@@ -795,13 +825,20 @@ class PreviewTests(unittest.TestCase):
             cam.shutdown()
             cam.server_close()
 
-    def test_camera_page_uses_shrunk_stills_and_light_stream(self):
+    def test_camera_page_uses_shrunk_stills_and_hd_stream(self):
         js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
+        css = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
+        self.assertIn('camQuality: "hd"', js)
         self.assertIn('return state.camQuality === "hd" ? "main" : "sub"', js)
         self.assertIn("startPlayer(cam, liveProfile())", js)
         self.assertNotIn('startPlayer(cam, "main")', js)
         self.assertIn("watchingLive()", js)
         self.assertIn('imgEl.removeAttribute("src")', js)
+        self.assertIn('data-ptz="0,0,1"', js)
+        self.assertIn('data-ptz="0,0,-1"', js)
+        self.assertIn("fs-zoom", js)
+        self.assertIn("body.cam-expanded .fs-zoom", css)
+        self.assertIn("min-height:52px", css.replace(" ", ""))
 
     def test_birds_fetch_survives_a_dropped_connection(self):
         def boom(*_args, **_kwargs):

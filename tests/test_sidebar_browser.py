@@ -302,7 +302,7 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
                 self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.5')")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.6')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:
@@ -362,17 +362,30 @@ class SidebarBrowserTests(unittest.TestCase):
 
                 self.assertEqual(page.locator(".fs-pad").count(), 1)
                 self.assertFalse(page.locator(".fs-pad").is_visible())
+                self.assertFalse(page.locator(".fs-zoom").is_visible())
                 page.locator("[data-act=fullscreen]").evaluate("el => el.click()")
                 self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
                 pad = page.locator(".fs-pad")
+                zoom = page.locator(".fs-zoom")
                 self.assertTrue(pad.is_visible())
+                self.assertTrue(zoom.is_visible())
                 self.assertEqual(pad.locator("[data-ptz]").count(), 4)
                 self.assertEqual(
                     pad.locator("[data-ptz]").evaluate_all("els => els.map(el => el.dataset.ptz)"),
                     ["0,1,0", "-1,0,0", "1,0,0", "0,-1,0"],
                 )
-                self.assertEqual(pad.locator("[data-ptz='0,0,1'], [data-ptz='0,0,-1'], .home, .pset").count(), 0)
+                self.assertEqual(pad.locator(".home, .pset").count(), 0)
+                self.assertEqual(
+                    zoom.locator("[data-ptz]").evaluate_all("els => els.map(el => el.dataset.ptz)"),
+                    ["0,0,1", "0,0,-1"],
+                )
                 style = pad.locator("[data-ptz='0,1,0']").evaluate(
+                    """el => {
+                        const css = getComputedStyle(el);
+                        return { bg: css.backgroundColor, color: css.color };
+                    }"""
+                )
+                zoom_style = zoom.locator("[data-ptz='0,0,1']").evaluate(
                     """el => {
                         const css = getComputedStyle(el);
                         return { bg: css.backgroundColor, color: css.color };
@@ -380,6 +393,11 @@ class SidebarBrowserTests(unittest.TestCase):
                 )
                 self.assertIn("rgba(0, 0, 0, 0.28)", style["bg"])
                 self.assertTrue("0.7" in style["color"] or "0.70" in style["color"])
+                self.assertIn("rgba(0, 0, 0, 0.28)", zoom_style["bg"])
+                day_btn = page.locator(".daynight-float [data-mode=day]")
+                self.assertTrue(day_btn.is_visible())
+                day_box = day_btn.bounding_box()
+                self.assertLess(day_box["height"], 64)
                 box = pad.bounding_box()
                 exit_box = page.locator("#fs-exit").bounding_box()
                 handle = self._handle_point(page)
@@ -413,6 +431,17 @@ class SidebarBrowserTests(unittest.TestCase):
                 moves = page.evaluate("() => window.__ptz")
                 self.assertGreater(moves[0]["tilt"], 0)
                 self.assertEqual(moves[-1], {"pan": 0, "tilt": 0, "zoom": 0})
+                page.evaluate("() => { window.__ptz = []; }")
+                zin = zoom.locator("[data-ptz='0,0,1']")
+                zin_box = zin.bounding_box()
+                page.mouse.move(zin_box["x"] + zin_box["width"] / 2, zin_box["y"] + zin_box["height"] / 2)
+                page.mouse.down()
+                page.wait_for_timeout(200)
+                page.mouse.up()
+                page.wait_for_function("() => window.__ptz.length >= 2")
+                zooms = page.evaluate("() => window.__ptz")
+                self.assertGreater(zooms[0]["zoom"], 0)
+                self.assertEqual(zooms[-1], {"pan": 0, "tilt": 0, "zoom": 0})
                 page.touchscreen.tap(up_box["x"] + up_box["width"] / 2, up_box["y"] + up_box["height"] / 2)
                 page.touchscreen.tap(up_box["x"] + up_box["width"] / 2, up_box["y"] + up_box["height"] / 2)
                 page.wait_for_timeout(80)
@@ -678,7 +707,7 @@ class SidebarBrowserTests(unittest.TestCase):
         self.assertIn("weather", page.evaluate("() => location.hash"))
         self.assertFalse(self._panel_open(page), "tapping Weather should open that page")
 
-    def test_cameras_start_on_light_and_use_shrunk_stills(self):
+    def test_cameras_start_on_hd_and_use_shrunk_stills(self):
         import io
 
         from PIL import Image
@@ -736,21 +765,22 @@ class SidebarBrowserTests(unittest.TestCase):
                 page.route("**/cam/api/cameras/*/daynight", daynight)
                 page.goto(f"http://127.0.0.1:{self.port}/#cameras", wait_until="domcontentloaded")
                 page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
-                page.wait_for_selector(".ptzcard [data-quality=light]")
-                self.assertTrue(page.locator('.ptzcard [data-quality=light]').evaluate("el => el.classList.contains('on')"))
-                self.assertFalse(page.locator('.ptzcard [data-quality=hd]').evaluate("el => el.classList.contains('on')"))
+                page.wait_for_selector(".ptzcard [data-quality=hd]")
+                self.assertTrue(page.locator('.ptzcard [data-quality=hd]').evaluate("el => el.classList.contains('on')"))
+                self.assertFalse(page.locator('.ptzcard [data-quality=light]').evaluate("el => el.classList.contains('on')"))
                 page.wait_for_timeout(800)
                 self.assertGreaterEqual(len(previews), 3)
                 self.assertEqual(snapshots, [])
-                self.assertTrue(any('"sub"' in item or '"profile": "sub"' in item or '"profile":"sub"' in item for item in streams))
-                page.locator('.ptzcard [data-quality=hd]').evaluate("el => el.click()")
-                page.wait_for_function("() => window.Dalewood.camQuality === 'hd'")
+                self.assertTrue(any('"main"' in item or '"profile": "main"' in item or '"profile":"main"' in item for item in streams))
+                page.locator('.ptzcard [data-quality=light]').evaluate("el => el.click()")
+                page.wait_for_function("() => window.Dalewood.camQuality === 'light'")
                 page.wait_for_timeout(400)
-                self.assertTrue(any('"main"' in item for item in streams))
+                self.assertTrue(any('"sub"' in item for item in streams))
                 page.locator("[data-act=fullscreen]").evaluate("el => el.click()")
                 self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
                 self.assertTrue(page.locator(".quality-float").is_visible())
                 self.assertTrue(page.locator(".fs-pad").is_visible())
+                self.assertTrue(page.locator(".fs-zoom").is_visible())
             finally:
                 browser.close()
 
