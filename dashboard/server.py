@@ -11,11 +11,13 @@ import os
 import re
 import select
 import socket
+import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,10 +40,62 @@ _screen = {"forced_off": False, "idle_off": False, "woken": False, "saved": 80}
 _wake_watch = True
 _preview_lock = threading.Lock()
 _previews: dict[str, dict] = {}
-PREVIEW_MAX_AGE = 170
+PREVIEW_MAX_AGE = 25
+PREVIEW_CACHE_CAP = 6
 _preview_flight: dict[str, threading.Event] = {}
+_preview_gate = threading.BoundedSemaphore(1)
 _bird_cache: dict = {"at": 0.0, "payload": None}
 _bird_lock = threading.Lock()
+_health_cache = {"at": 0.0, "cameras": False, "speaker": False}
+HTTP_WORKERS = 12
+HTTP_QUEUE = 8
+PROXY_MAX_BYTES = 4_000_000
+FRAME_CACHE_CAP = 16
+
+
+class DashboardServer(ThreadingHTTPServer):
+    """A small pool of request threads. A 1 GB Pi cannot host one thread per socket."""
+
+    daemon_threads = True
+    request_queue_size = 16
+    allow_reuse_address = True
+
+    def __init__(self, server_address, handler):
+        super().__init__(server_address, handler)
+        self._pool = ThreadPoolExecutor(max_workers=HTTP_WORKERS, thread_name_prefix="http")
+        self._pending = threading.BoundedSemaphore(HTTP_WORKERS + HTTP_QUEUE)
+
+    def process_request(self, request, client_address):
+        if not self._pending.acquire(blocking=False):
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Content-Length: 27\r\n"
+                    b"Connection: close\r\n\r\n"
+                    b'{"error":"Dashboard busy."}'
+                )
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        self._pool.submit(self._run_request, request, client_address)
+
+    def _run_request(self, request, client_address):
+        try:
+            self.process_request_thread(request, client_address)
+        finally:
+            self._pending.release()
+
+    def handle_error(self, request, client_address):
+        err = sys.exc_info()[1]
+        if isinstance(err, (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout)):
+            return
+        super().handle_error(request, client_address)
+
+    def server_close(self):
+        super().server_close()
+        self._pool.shutdown(wait=False, cancel_futures=True)
 
 
 def main() -> None:
@@ -58,7 +112,7 @@ def main() -> None:
     threading.Thread(target=_sample_loop, name="weather-sample", daemon=True).start()
     if os.environ.get("DALEWOOD_NO_DISCOVER") != "1":
         threading.Thread(target=_discover_once, name="gateway-discover", daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = DashboardServer(("127.0.0.1", port), Handler)
     print(f"Dalewood Home Tab is ready at http://127.0.0.1:{port}")
     print(f"Settings file: {path}")
     try:
@@ -70,9 +124,13 @@ def main() -> None:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 20
 
     def log_message(self, fmt: str, *args) -> None:
         # Keep the journal readable. Never log query strings; they can hold codes.
+        # Successful GETs are the kiosk heartbeat and would fill the journal.
+        if self.command == "GET":
+            return
         path = self.path.split("?", 1)[0]
         print(f"{self.command} {path}")
 
@@ -215,13 +273,14 @@ class Handler(BaseHTTPRequestHandler):
     # ----- API -----
 
     def _health(self, query: dict) -> None:
+        cameras, speaker = _health_bits()
         self._send(
             200,
             {
                 "ok": True,
                 "version": __version__,
-                "cameras": _camera_up(),
-                "speaker": hostops.service_active("raspotify"),
+                "cameras": cameras,
+                "speaker": speaker,
                 "screenOff": bool(_screen["idle_off"] or _screen["forced_off"]),
             },
         )
@@ -301,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
             _bird_lock.release()
 
     def _camera_preview(self, cam_id: str, query: dict) -> None:
-        """One shrunk still for the home thumbnail. Reused for about three minutes."""
+        """One shrunk still for a home thumbnail. Reused for about 25 seconds."""
         if not cam_id or "/" in cam_id or ".." in cam_id:
             self._send(404, {"error": "That camera is not in the list."})
             return
@@ -315,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "private, max-age=120")
+        self.send_header("Cache-Control", "private, max-age=20")
         self.send_header("X-Updated", stamp)
         self.end_headers()
         self.wfile.write(data)
@@ -629,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
             req.add_header("Content-Type", self.headers["Content-Type"])
         try:
             with urllib.request.urlopen(req, timeout=30) as res:
-                body = res.read()
+                body = res.read(PROXY_MAX_BYTES)
                 self.send_response(res.status)
                 ctype = res.headers.get("Content-Type")
                 if ctype:
@@ -639,7 +698,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
         except urllib.error.HTTPError as exc:
-            body = exc.read()
+            body = exc.read(PROXY_MAX_BYTES)
             self.send_response(exc.code)
             self.send_header("Content-Type", exc.headers.get("Content-Type") or "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -712,6 +771,18 @@ def _camera_up() -> bool:
         return False
 
 
+def _health_bits() -> tuple[bool, bool]:
+    now = time.time()
+    if now - float(_health_cache.get("at") or 0) < 5:
+        return bool(_health_cache.get("cameras")), bool(_health_cache.get("speaker"))
+    cameras = _camera_up()
+    speaker = hostops.service_active("raspotify")
+    _health_cache["at"] = now
+    _health_cache["cameras"] = cameras
+    _health_cache["speaker"] = speaker
+    return cameras, speaker
+
+
 def _spotify_access() -> str:
     cfg = _store.snapshot()
     spot = cfg.get("spotify") or {}
@@ -779,13 +850,20 @@ def _preview_still(cam_id: str, force: bool = False) -> dict:
             _preview_flight[cam_id] = event
             owner = True
     if not owner:
-        event.wait(8)
+        event.wait(20)
         with _preview_lock:
             return _previews.get(cam_id) or {"bytes": b"", "at": now, "ok": False}
+    got_gate = _preview_gate.acquire(timeout=18)
+    if not got_gate:
+        with _preview_lock:
+            event.set()
+            _preview_flight.pop(cam_id, None)
+            cached = _previews.get(cam_id)
+        return cached or {"bytes": b"", "at": now, "ok": False}
     try:
         data = _fetch_still(cam_id)
         if data:
-            data = images.shrink_jpeg(data, max_w=480, max_h=270, quality=72)
+            data = images.shrink_jpeg(data, max_w=800, max_h=450, quality=84)
             shot = {"bytes": data, "at": time.time(), "ok": True}
         else:
             with _preview_lock:
@@ -796,8 +874,19 @@ def _preview_still(cam_id: str, force: bool = False) -> dict:
                 shot = {"bytes": b"", "at": time.time(), "ok": False}
         with _preview_lock:
             _previews[cam_id] = shot
+            extra = len(_previews) - PREVIEW_CACHE_CAP
+            if extra > 0:
+                oldest = sorted(_previews.items(), key=lambda item: float(item[1].get("at") or 0))
+                for key, _shot in oldest:
+                    if extra <= 0:
+                        break
+                    if key == cam_id:
+                        continue
+                    _previews.pop(key, None)
+                    extra -= 1
         return shot
     finally:
+        _preview_gate.release()
         with _preview_lock:
             event.set()
             _preview_flight.pop(cam_id, None)
@@ -1031,7 +1120,11 @@ def _input_wake_loop() -> None:
                     readable, _, _ = select.select(handles, [], [], 0.4)
                     if not readable:
                         continue
-                    hostops.drain_input_devices(readable)
+                    saw = hostops.drain_input_devices(readable)
+                    if not saw:
+                        # A hung-up node stays readable with no bytes. Do not spin.
+                        time.sleep(0.2)
+                        continue
                     if _screen_is_off():
                         _wake_screen()
                     break
@@ -1126,6 +1219,9 @@ def _can_frame(url: str) -> dict:
         # Still try the iframe. A LAN name often fails this check from a cold boot
         # and then answers a moment later.
         result = {"embed": True, "reason": ""}
+    if len(_frame_cache) >= FRAME_CACHE_CAP:
+        oldest = min(_frame_cache, key=lambda key: _frame_cache[key][0])
+        _frame_cache.pop(oldest, None)
     _frame_cache[url] = (time.time(), result)
     return result
 

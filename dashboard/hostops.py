@@ -196,13 +196,15 @@ def drain_input_devices(handles: list[int]) -> bool:
     """Return True if any watched device produced bytes."""
     saw = False
     for handle in handles:
-        try:
-            chunk = os.read(handle, 4096)
-        except BlockingIOError:
-            continue
-        except OSError:
-            continue
-        if chunk:
+        while True:
+            try:
+                chunk = os.read(handle, 4096)
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+            if not chunk:
+                break
             saw = True
     return saw
 

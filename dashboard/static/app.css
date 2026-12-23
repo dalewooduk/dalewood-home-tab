@@ -62,11 +62,14 @@ img{display:block;max-width:100%}
 .cams{grid-column:2;grid-row:1;padding:22px 24px;display:flex;flex-direction:column;min-height:0}
 .main.no-eufy .grid{grid-template-rows:1fr}
 .main.no-eufy .wx,.main.no-eufy .side,.main.no-eufy .cams{grid-row:1}
-.home-still{flex:1;display:flex;flex-direction:column;gap:14px;margin-top:14px;min-height:0}
-.home-still .feed{flex:1;min-height:180px}
-.cam-pills{display:flex;gap:12px;flex:none}
-.cam-pills button{flex:1;min-height:72px;padding:0 12px;border-radius:20px;background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.12);font-size:22px;font-weight:650;color:#fff}
-.cam-pills button.on{background:rgba(96,150,255,.2);box-shadow:inset 0 0 0 2px #8fc1ff}
+.home-still{flex:1;display:flex;flex-direction:column;margin-top:14px;min-height:0}
+.cg{flex:1;display:grid;grid-template-columns:1.55fr 1fr;grid-template-rows:1fr 1fr;gap:14px;min-height:0}
+.cg .big{grid-row:1/3}
+.cg.n1{grid-template-columns:1fr;grid-template-rows:1fr}
+.cg.n1 .big{grid-row:1}
+.cg.n2{grid-template-rows:1fr}
+.cg.n2 .feed:not(.big){grid-row:1}
+.home-still .feed{min-height:0}
 .feed{position:relative;overflow:hidden;background:#1a1f2c;border-radius:22px;border:0;padding:0;text-align:left;color:#fff;min-height:0}
 .feed .hit{position:absolute;inset:0;z-index:1}
 .feed .when{position:absolute;left:14px;top:12px;z-index:2;font-size:16px;font-weight:600;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
