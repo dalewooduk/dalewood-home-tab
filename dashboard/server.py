@@ -5,6 +5,7 @@ It only listens on this Pi. Keys and passwords stay in the settings file.
 
 from __future__ import annotations
 
+import gc
 import json
 import mimetypes
 import os
@@ -41,7 +42,11 @@ _wake_watch = True
 _preview_lock = threading.Lock()
 _previews: dict[str, dict] = {}
 PREVIEW_MAX_AGE = 25
-PREVIEW_CACHE_CAP = 6
+PREVIEW_CACHE_CAP = 8
+STILL_MAX_W = 800
+STILL_MAX_H = 450
+PLACEHOLDER_MAX_W = 1280
+PLACEHOLDER_MAX_H = 720
 _preview_flight: dict[str, threading.Event] = {}
 _preview_gate = threading.BoundedSemaphore(1)
 _bird_cache: dict = {"at": 0.0, "payload": None}
@@ -105,11 +110,16 @@ def main() -> None:
     _history_path = path.parent / "weather-history.json"
     _photo_cache = path.parent / "photos"
     port = int(os.environ.get("DALEWOOD_PORT", "8090"))
+    try:
+        threading.stack_size(1024 * 1024)
+    except (ValueError, RuntimeError):
+        pass
     _restore_on_boot()
     threading.Thread(target=_camera_sync_loop, name="camera-sync", daemon=True).start()
     threading.Thread(target=_schedule_loop, name="screen-schedule", daemon=True).start()
     threading.Thread(target=_input_wake_loop, name="input-wake", daemon=True).start()
     threading.Thread(target=_sample_loop, name="weather-sample", daemon=True).start()
+    threading.Thread(target=_trim_loop, name="memory-trim", daemon=True).start()
     if os.environ.get("DALEWOOD_NO_DISCOVER") != "1":
         threading.Thread(target=_discover_once, name="gateway-discover", daemon=True).start()
     server = DashboardServer(("127.0.0.1", port), Handler)
@@ -365,7 +375,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "That camera is not in the list."})
             return
         force = (query.get("fresh") or ["0"])[0] == "1"
-        shot = _preview_still(cam_id, force=force)
+        profile = "main" if (query.get("profile") or ["sub"])[0] == "main" else "sub"
+        shot = _preview_still(cam_id, force=force, profile=profile)
         if not shot.get("ok") or not shot.get("bytes"):
             self._send(502, {"error": "Camera offline", "offline": True})
             return
@@ -689,8 +700,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with urllib.request.urlopen(req, timeout=30) as res:
                 body = res.read(PROXY_MAX_BYTES)
+                ctype = res.headers.get("Content-Type") or ""
+                disp = res.headers.get("Content-Disposition") or ""
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                full = (query.get("full") or ["0"])[0] == "1"
+                if (
+                    self.command == "GET"
+                    and "/snapshot" in urllib.parse.urlsplit(self.path).path
+                    and not full
+                    and "attachment" not in disp.lower()
+                    and body[:2] == b"\xff\xd8"
+                ):
+                    body = images.shrink_jpeg(body, max_w=PLACEHOLDER_MAX_W, max_h=PLACEHOLDER_MAX_H, quality=80)
+                    ctype = "image/jpeg"
                 self.send_response(res.status)
-                ctype = res.headers.get("Content-Type")
                 if ctype:
                     self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
@@ -809,87 +832,106 @@ def _spotify_access() -> str:
 def _jpeg_from(url: str, timeout: float) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "DalewoodHomeTab/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as res:
-        data = res.read(2_000_000)
+        data = res.read(4_000_000)
     if data[:2] == b"\xff\xd8":
         return data
     return b""
 
 
-def _fetch_still(cam_id: str) -> bytes:
-    """One home thumbnail.
+def _preview_key(cam_id: str, profile: str) -> str:
+    return cam_id if profile != "main" else cam_id + ":main"
 
-    The camera's own sub-stream JPEG comes first. A go2rtc frame is only
-    used when that snapshot does not come back. Callers shrink and cache it.
+
+def _fetch_still(cam_id: str, profile: str = "sub") -> bytes:
+    """One camera still.
+
+    The camera's own JPEG comes first. A go2rtc frame is only used when that
+    snapshot does not come back. Callers shrink and cache it.
     """
-    snap = CAMERA_ORIGIN.rstrip("/") + "/api/cameras/" + urllib.parse.quote(cam_id) + "/snapshot?profile=sub&nosave=1"
+    if profile != "main":
+        profile = "sub"
+    snap = (
+        CAMERA_ORIGIN.rstrip("/")
+        + "/api/cameras/"
+        + urllib.parse.quote(cam_id)
+        + "/snapshot?profile="
+        + profile
+        + "&nosave=1&full=1"
+    )
     try:
         data = _jpeg_from(snap, 6)
         if data:
             return data
     except Exception:
         pass
-    name = urllib.parse.quote("cam_" + cam_id + "_sub")
+    name = urllib.parse.quote("cam_" + cam_id + "_" + profile)
     try:
         return _jpeg_from(f"http://127.0.0.1:1984/api/frame.jpeg?src={name}", 3)
     except Exception:
         return b""
 
 
-def _preview_still(cam_id: str, force: bool = False) -> dict:
+def _preview_still(cam_id: str, force: bool = False, profile: str = "sub") -> dict:
+    if profile != "main":
+        profile = "sub"
+    key = _preview_key(cam_id, profile)
     now = time.time()
     with _preview_lock:
-        cached = _previews.get(cam_id)
+        cached = _previews.get(key)
         min_age = 20 if force else PREVIEW_MAX_AGE
         if cached and cached.get("ok") and now - cached["at"] < min_age:
             return cached
-        event = _preview_flight.get(cam_id)
+        event = _preview_flight.get(key)
         if event is not None:
             owner = False
         else:
             event = threading.Event()
-            _preview_flight[cam_id] = event
+            _preview_flight[key] = event
             owner = True
     if not owner:
         event.wait(20)
         with _preview_lock:
-            return _previews.get(cam_id) or {"bytes": b"", "at": now, "ok": False}
+            return _previews.get(key) or {"bytes": b"", "at": now, "ok": False}
     got_gate = _preview_gate.acquire(timeout=18)
     if not got_gate:
         with _preview_lock:
             event.set()
-            _preview_flight.pop(cam_id, None)
-            cached = _previews.get(cam_id)
+            _preview_flight.pop(key, None)
+            cached = _previews.get(key)
         return cached or {"bytes": b"", "at": now, "ok": False}
     try:
-        data = _fetch_still(cam_id)
+        data = _fetch_still(cam_id, profile)
         if data:
-            data = images.shrink_jpeg(data, max_w=800, max_h=450, quality=84)
+            if profile == "main":
+                data = images.shrink_jpeg(data, max_w=PLACEHOLDER_MAX_W, max_h=PLACEHOLDER_MAX_H, quality=80)
+            else:
+                data = images.shrink_jpeg(data, max_w=STILL_MAX_W, max_h=STILL_MAX_H, quality=84)
             shot = {"bytes": data, "at": time.time(), "ok": True}
         else:
             with _preview_lock:
-                previous = _previews.get(cam_id)
+                previous = _previews.get(key)
             if previous and previous.get("bytes"):
                 shot = previous
             else:
                 shot = {"bytes": b"", "at": time.time(), "ok": False}
         with _preview_lock:
-            _previews[cam_id] = shot
+            _previews[key] = shot
             extra = len(_previews) - PREVIEW_CACHE_CAP
             if extra > 0:
                 oldest = sorted(_previews.items(), key=lambda item: float(item[1].get("at") or 0))
-                for key, _shot in oldest:
+                for old_key, _shot in oldest:
                     if extra <= 0:
                         break
-                    if key == cam_id:
+                    if old_key == key:
                         continue
-                    _previews.pop(key, None)
+                    _previews.pop(old_key, None)
                     extra -= 1
         return shot
     finally:
         _preview_gate.release()
         with _preview_lock:
             event.set()
-            _preview_flight.pop(cam_id, None)
+            _preview_flight.pop(key, None)
 
 
 def _load_weather(cfg: dict) -> dict:
@@ -972,6 +1014,17 @@ def _discover_once() -> None:
             _store.save({"ecowitt": {"gatewayIp": found}})
     except Exception:
         return
+
+
+def _trim_loop() -> None:
+    """Keep the dashboard from sitting on yesterday's camera JPEGs."""
+    while True:
+        time.sleep(30)
+        try:
+            gc.collect()
+            images.release_memory()
+        except Exception:
+            continue
 
 
 def _sample_loop() -> None:

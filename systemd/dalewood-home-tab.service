@@ -14,6 +14,8 @@ WorkingDirectory=/opt/dalewood-home-tab
 Environment=PYTHONUNBUFFERED=1
 Environment=DALEWOOD_PORT=8090
 Environment=DALEWOOD_CONFIG=@HOME@/.config/dalewood-home-tab/config.json
+Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_TRIM_THRESHOLD_=65536
 ExecStart=/usr/bin/python3 -m dashboard
 Restart=on-failure
 RestartSec=10

@@ -60,6 +60,7 @@
     cameras: [],
     camIndex: 0,
     grid: false,
+    camQuality: "light",
     health: null,
     system: null,
     frame: null,
@@ -601,9 +602,19 @@
     return previewUrl(cam.id, !!state.previewFresh);
   }
 
+  function liveProfile() {
+    return state.camQuality === "hd" ? "main" : "sub";
+  }
+
+  function watchingLive() {
+    return !state.demo && state.route === "cameras";
+  }
+
   function camPicture(cam, index, profile) {
     if (state.demo || !cam || !cam.id) return state.demo ? CAM_IMG[index % CAM_IMG.length] : "";
-    return "/cam/api/cameras/" + encodeURIComponent(cam.id) + "/snapshot?profile=" + profile + "&t=" + Math.floor((state.previewGen || Date.now()) / 15000);
+    // Placeholders are shrunk stills. A full main-stream JPEG decoded beside
+    // live video is what fills a 1 GB Pi.
+    return previewUrl(cam.id, false) + (profile === "main" ? "&profile=main" : "");
   }
 
   function birdLetter(name) {
@@ -982,8 +993,8 @@
     const cam = cams[state.camIndex] || cams[0];
     view.className = "";
     const main = state.grid
-      ? `<div class="thumbs cam-picture" style="display:grid;grid-template-columns:1fr 1fr;height:100%">${cams.map((item, i) => thumb(item, i)).join("")}${dayNightBar("float")}</div>`
-      : `<div class="stagecam cam-picture" id="main-stage">${img(camPicture(cam, state.camIndex, "main"), CAM_IMG[state.camIndex % 3], cam.name)}<video id="main-video" autoplay playsinline muted disablepictureinpicture controlslist="nofullscreen" style="display:none"></video><div class="cap">${esc(cam.name || "Camera")}${cam.model ? " · " + esc(cam.model) : ""}</div>${dayNightBar("float")}${fsPad()}</div>`;
+      ? `<div class="thumbs cam-picture" style="display:grid;grid-template-columns:1fr 1fr;height:100%">${cams.map((item, i) => thumb(item, i)).join("")}${dayNightBar("float")}${qualityBar("float")}</div>`
+      : `<div class="stagecam cam-picture" id="main-stage">${img(camPicture(cam, state.camIndex, "sub"), CAM_IMG[state.camIndex % 3], cam.name)}<video id="main-video" autoplay playsinline muted disablepictureinpicture controlslist="nofullscreen" style="display:none"></video><div class="cap">${esc(cam.name || "Camera")}${cam.model ? " · " + esc(cam.model) : ""}</div>${dayNightBar("float")}${qualityBar("float")}${fsPad()}</div>`;
     view.innerHTML = `<div class="page">${pageHead("Cameras", "Hikvision PTZ · " + cams.length + " on the network")}
       <div class="campage">
         ${main}
@@ -1007,6 +1018,8 @@
             <button class="tool" type="button" data-act="fullscreen">${document.body.classList.contains("cam-expanded") ? "Exit" : "Fill the screen"}</button>
             <button class="tool" type="button" data-act="grid">${state.grid ? "One camera" : "All cameras"}</button>
           </div>
+          <div class="ch">Picture quality</div>
+          ${qualityBar("panel")}
           <div class="ch">Day or night</div>
           ${dayNightBar("panel")}
           <p class="hint" id="daynight-msg"></p>
@@ -1014,8 +1027,21 @@
         </section>
         <div class="thumbs">${cams.map((item, i) => thumb(item, i)).join("")}</div>
       </div></div>`;
-    if (!state.demo && !state.grid && cam && cam.id) startPlayer(cam, "main");
+    if (!state.demo && !state.grid && cam && cam.id) startPlayer(cam, liveProfile());
     loadDayNight(cam && cam.id);
+    paintQuality();
+  }
+
+  function qualityBar(where) {
+    const lightOn = state.camQuality !== "hd" ? " on" : "";
+    const hdOn = state.camQuality === "hd" ? " on" : "";
+    return `<div class="quality ${where === "float" ? "quality-float" : ""}"><button type="button" data-act="quality" data-quality="light" class="${lightOn.trim()}">Light</button><button type="button" data-act="quality" data-quality="hd" class="${hdOn.trim()}">HD</button></div>`;
+  }
+
+  function paintQuality() {
+    document.querySelectorAll("[data-act=quality]").forEach((btn) => {
+      btn.classList.toggle("on", (btn.dataset.quality === "hd") === (state.camQuality === "hd"));
+    });
   }
 
   function fsPad() {
@@ -1052,7 +1078,7 @@
   }
 
   function thumb(cam, index) {
-    return `<button class="feed ${index === state.camIndex ? "on" : ""}" type="button" data-act="pick-cam" data-cam="${index}">${img(camPicture(cam, index, "sub"), CAM_IMG[index % 3], cam.name)}<div class="shade"></div><div class="live"><b></b>LIVE</div><div class="lbl">${esc(cam.name || "Camera")}</div></button>`;
+    return `<button class="feed ${index === state.camIndex ? "on" : ""}" type="button" data-act="pick-cam" data-cam="${index}">${img(camStill(cam, index), CAM_IMG[index % 3], cam.name)}<div class="shade"></div><div class="live"><b></b>LIVE</div><div class="lbl">${esc(cam.name || "Camera")}</div></button>`;
   }
 
   function renderSpotify() {
@@ -1328,7 +1354,10 @@
 
   function applyRoute() {
     const next = currentRoute();
-    if (state.route === "cameras" && next !== "cameras") stopPlayers();
+    if (state.route === "cameras" && next !== "cameras") {
+      stopPlayers();
+      document.body.classList.remove("cam-expanded");
+    }
     if (state.route === "home" && next !== "home") {
       clearPreviewTimers();
       state.previewBusy = false;
@@ -1509,12 +1538,19 @@
   const PLAYER_POLL_MS = 4000;
   const PLAYER_DISCONNECT_GRACE_MS = 4000;
 
+  function releaseStream(cam, profile) {
+    if (!cam || !cam.id || state.demo) return;
+    fetch("/cam/api/cameras/" + encodeURIComponent(cam.id) + "/stream?profile=" + encodeURIComponent(profile || "sub"), { method: "DELETE" }).catch(() => {});
+  }
+
   function startPlayer(cam, profile) {
     const video = document.getElementById("main-video");
     if (!video) return;
     const session = {
       stopped: false,
       gen: 0,
+      cam,
+      profile,
       pc: null,
       timers: [],
       stallTimer: 0,
@@ -1552,6 +1588,12 @@
       const src = video.srcObject;
       if (src && src.getTracks) src.getTracks().forEach((track) => { try { track.stop(); } catch (err) { /* ignore */ } });
       video.srcObject = null;
+      video.style.display = "none";
+      const imgEl = video.parentElement && video.parentElement.querySelector("img");
+      if (imgEl && session.cam && session.cam.id && !imgEl.getAttribute("src")) {
+        imgEl.style.display = "";
+        imgEl.src = camStill(session.cam, state.camIndex);
+      }
     }
     function stop() {
       session.stopped = true;
@@ -1562,6 +1604,7 @@
         session.stallTimer = 0;
       }
       closePeer();
+      releaseStream(cam, profile);
     }
     state.players.push(stop);
 
@@ -1657,7 +1700,10 @@
         }
         video.style.display = "block";
         const imgEl = video.parentElement && video.parentElement.querySelector("img");
-        if (imgEl) imgEl.style.display = "none";
+        if (imgEl) {
+          imgEl.style.display = "none";
+          imgEl.removeAttribute("src");
+        }
         session.lastAdvance = Date.now();
         session.lastTime = Number(video.currentTime) || 0;
         session.lastFrames = 0;
@@ -1816,9 +1862,19 @@
     if (name === "snapshot") {
       const cam = selectedCamera();
       if (!cam || !cam.id || state.demo) { toast("Snapshot saves a still from the camera once it is connected."); return; }
-      window.open("/cam/api/cameras/" + encodeURIComponent(cam.id) + "/snapshot?profile=main", "_blank");
+      window.open("/cam/api/cameras/" + encodeURIComponent(cam.id) + "/snapshot?profile=main&full=1", "_blank");
     }
     if (name === "fullscreen") toggleCamExpand();
+    if (name === "quality") {
+      const next = act.dataset.quality === "hd" ? "hd" : "light";
+      if (state.camQuality !== next) {
+        state.camQuality = next;
+        state.force = true;
+        applyRoute();
+      } else {
+        paintQuality();
+      }
+    }
     if (name === "daynight") {
       const mode = act.dataset.mode;
       const cam = selectedCamera();
@@ -2063,7 +2119,7 @@
     renderSaver();
   }, 20000);
   setInterval(() => {
-    if (state.screenOff || state.pointerDown) return;
+    if (state.screenOff || state.pointerDown || watchingLive()) return;
     refresh().then(() => {
       paintPanel();
       if (state.route === "home") patchHome();
@@ -2077,7 +2133,7 @@
     refreshHomeStills();
   }, PREVIEW_MS);
   setInterval(() => {
-    if (state.screenOff || state.demo) return;
+    if (state.screenOff || state.demo || watchingLive()) return;
     api("/api/birds").then((data) => {
       state.birds = data;
       paintPanel();

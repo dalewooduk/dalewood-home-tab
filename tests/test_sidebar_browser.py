@@ -302,7 +302,7 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
                 self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.4')")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.5')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:
@@ -677,6 +677,82 @@ class SidebarBrowserTests(unittest.TestCase):
         page.wait_for_timeout(250)
         self.assertIn("weather", page.evaluate("() => location.hash"))
         self.assertFalse(self._panel_open(page), "tapping Weather should open that page")
+
+    def test_cameras_start_on_light_and_use_shrunk_stills(self):
+        import io
+
+        from PIL import Image
+        from playwright.sync_api import sync_playwright
+
+        buf = io.BytesIO()
+        Image.new("RGB", (800, 450), (36, 92, 48)).save(buf, "JPEG", quality=84)
+        jpeg = buf.getvalue()
+        snapshots = []
+        previews = []
+        streams = []
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(has_touch=True, viewport={"width": 1920, "height": 1200})
+            page = context.new_page()
+
+            def cameras(route):
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body='[{"id":"yard","name":"Yard"},{"id":"barn","name":"Lower Barn"},{"id":"shed","name":"Cattle Shed"}]',
+                )
+
+            def preview(route):
+                previews.append(route.request.url)
+                route.fulfill(status=200, content_type="image/jpeg", body=jpeg)
+
+            def snapshot(route):
+                snapshots.append(route.request.url)
+                route.fulfill(status=200, content_type="image/jpeg", body=jpeg)
+
+            def stream(route):
+                body = route.request.post_data or "{}"
+                streams.append(body)
+                profile = "main" if '"main"' in body else "sub"
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body='{"name":"cam_yard_' + profile + '","profile":"' + profile + '"}',
+                )
+
+            def webrtc(route):
+                route.fulfill(status=502, content_type="application/json", body='{"error":"no video"}')
+
+            def daynight(route):
+                route.fulfill(status=200, content_type="application/json", body='{"mode":"auto"}')
+
+            try:
+                page.route("**/cam/api/cameras", cameras)
+                page.route("**/api/cameras/preview/**", preview)
+                page.route("**/cam/api/cameras/*/snapshot**", snapshot)
+                page.route("**/cam/api/cameras/*/stream**", stream)
+                page.route("**/cam/rtc/api/webrtc**", webrtc)
+                page.route("**/cam/api/cameras/*/daynight", daynight)
+                page.goto(f"http://127.0.0.1:{self.port}/#cameras", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                page.wait_for_selector(".ptzcard [data-quality=light]")
+                self.assertTrue(page.locator('.ptzcard [data-quality=light]').evaluate("el => el.classList.contains('on')"))
+                self.assertFalse(page.locator('.ptzcard [data-quality=hd]').evaluate("el => el.classList.contains('on')"))
+                page.wait_for_timeout(800)
+                self.assertGreaterEqual(len(previews), 3)
+                self.assertEqual(snapshots, [])
+                self.assertTrue(any('"sub"' in item or '"profile": "sub"' in item or '"profile":"sub"' in item for item in streams))
+                page.locator('.ptzcard [data-quality=hd]').evaluate("el => el.click()")
+                page.wait_for_function("() => window.Dalewood.camQuality === 'hd'")
+                page.wait_for_timeout(400)
+                self.assertTrue(any('"main"' in item for item in streams))
+                page.locator("[data-act=fullscreen]").evaluate("el => el.click()")
+                self.assertTrue(page.evaluate("() => document.body.classList.contains('cam-expanded')"))
+                self.assertTrue(page.locator(".quality-float").is_visible())
+                self.assertTrue(page.locator(".fs-pad").is_visible())
+            finally:
+                browser.close()
 
     def _close_panel(self, page):
         if not self._panel_open(page):
