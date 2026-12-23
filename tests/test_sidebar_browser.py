@@ -302,7 +302,7 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
                 self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.3')")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.4')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:
@@ -438,7 +438,7 @@ class SidebarBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
-    def test_home_is_one_thumbnail_and_stays_put(self):
+    def test_home_shows_three_stills_and_stays_put(self):
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as playwright:
@@ -456,30 +456,33 @@ class SidebarBrowserTests(unittest.TestCase):
                         window.DalewoodScreen.patchHome();
                         const panel = getComputedStyle(document.querySelector('#panel'));
                         const bg = getComputedStyle(document.querySelector('.bgphoto'));
-                        const pill = getComputedStyle(document.querySelector('.cam-pills button'));
+                        const hit = getComputedStyle(document.querySelector('.home-still .hit'));
                         return {
                             mark: document.querySelector('.main').dataset.mark,
                             stills: document.querySelectorAll('.home-still .feed').length,
+                            labels: [...document.querySelectorAll('.home-still .lbl')].map((el) => el.textContent),
                             live: document.querySelectorAll('.home-still .live').length,
                             ptz: document.querySelectorAll('.ptzmini').length,
-                            pills: [...document.querySelectorAll('.cam-pills button')].map((btn) => btn.textContent),
+                            pills: document.querySelectorAll('.cam-pills button').length,
                             spot: document.querySelectorAll('.main .spot').length,
                             eufy: document.querySelectorAll('.main .bottom, .chip[data-go=eufy]').length,
                             noSpotify: main.classList.contains('no-spotify'),
                             noEufy: main.classList.contains('no-eufy'),
                             backdrop: panel.backdropFilter || '',
                             filter: bg.filter,
-                            touch: pill.touchAction,
+                            touch: hit.touchAction,
                             temp: document.querySelector('[data-home=wx-temp]').textContent,
                             videos: document.querySelectorAll('#view video').length,
+                            src: document.querySelector('[data-home=cam-src]').textContent,
                         };
                     }"""
                 )
                 self.assertEqual(info["mark"], "stay")
-                self.assertEqual(info["stills"], 1)
+                self.assertEqual(info["stills"], 3)
+                self.assertEqual(info["labels"], ["Yard", "Lower Barn", "Cattle Shed"])
                 self.assertEqual(info["live"], 0)
                 self.assertEqual(info["ptz"], 0)
-                self.assertEqual(info["pills"], ["Yard", "Lower Barn", "Cattle Shed"])
+                self.assertEqual(info["pills"], 0)
                 self.assertEqual(info["spot"], 0)
                 self.assertEqual(info["eufy"], 0)
                 self.assertTrue(info["noSpotify"])
@@ -489,13 +492,78 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertEqual(info["touch"], "manipulation")
                 self.assertEqual(info["temp"], "1.5°")
                 self.assertEqual(info["videos"], 0)
-                page.locator(".cam-pills button").nth(1).click()
-                page.wait_for_function("() => location.hash === '#cameras'")
-                self.assertEqual(page.evaluate("() => window.Dalewood.camIndex"), 1)
-                page.evaluate("() => { location.hash = 'home'; }")
-                page.wait_for_selector(".home-still")
+                self.assertEqual(info["src"], "3 stills")
+                for index, name in enumerate(("Yard", "Lower Barn", "Cattle Shed")):
+                    page.locator(".home-still .hit").nth(index).click()
+                    page.wait_for_function("() => location.hash === '#cameras'")
+                    self.assertEqual(page.evaluate("() => window.Dalewood.camIndex"), index)
+                    self.assertIn(name, page.locator(".stagecam .cap").inner_text())
+                    page.evaluate("() => { location.hash = 'home'; }")
+                    page.wait_for_selector(".home-still .feed")
+                    self.assertEqual(page.locator(".home-still .feed").count(), 3)
+                    self.assertEqual(page.locator("#view video").count(), 0)
+                    self.assertEqual(page.locator(".home-still .live").count(), 0)
+            finally:
+                browser.close()
+
+    def test_home_stills_refresh_every_thirty_seconds(self):
+        import io
+
+        from PIL import Image
+        from playwright.sync_api import sync_playwright
+
+        buf = io.BytesIO()
+        Image.new("RGB", (800, 450), (36, 92, 48)).save(buf, "JPEG", quality=84)
+        jpeg = buf.getvalue()
+        hits = []
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(has_touch=True, viewport={"width": 1920, "height": 1200})
+            page = context.new_page()
+
+            def cameras(route):
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body='[{"id":"yard","name":"Yard"},{"id":"barn","name":"Lower Barn"},{"id":"shed","name":"Cattle Shed"}]',
+                )
+
+            def preview(route):
+                hits.append({"url": route.request.url, "at": time.time()})
+                route.fulfill(status=200, content_type="image/jpeg", body=jpeg)
+
+            try:
+                page.route("**/cam/api/cameras", cameras)
+                page.route("**/api/cameras/preview/**", preview)
+                page.goto(f"http://127.0.0.1:{self.port}/#home", wait_until="domcontentloaded")
+                page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                page.wait_for_function("() => document.querySelectorAll('.home-still img[src]').length === 3")
+                self.assertEqual(page.locator(".home-still .feed").count(), 3)
+                self.assertEqual(page.locator(".home-still .live").count(), 0)
+                self.assertEqual(page.locator("#view video").count(), 0)
+                first = [hit for hit in hits]
+                self.assertGreaterEqual(len(first), 3)
+                times = [hit["at"] for hit in first[:3]]
+                self.assertGreaterEqual(times[1] - times[0], 0.25)
+                self.assertGreaterEqual(times[2] - times[1], 0.25)
+                page.wait_for_timeout(31000)
+                refreshed = [hit for hit in hits if "fresh=1" in hit["url"]]
+                self.assertGreaterEqual(len(refreshed), 3)
+                refresh_times = [hit["at"] for hit in refreshed[:3]]
+                self.assertGreaterEqual(refresh_times[1] - refresh_times[0], 0.25)
+                self.assertGreaterEqual(refresh_times[2] - refresh_times[1], 0.25)
                 self.assertEqual(page.locator("#view video").count(), 0)
                 self.assertEqual(page.locator(".home-still .live").count(), 0)
+                page.evaluate("() => { window.Dalewood.previewAt = Date.now() - 26000; location.hash = 'cameras'; }")
+                page.wait_for_function("() => location.hash === '#cameras'")
+                before = len(hits)
+                page.evaluate("() => { location.hash = 'home'; }")
+                page.wait_for_function("() => document.querySelectorAll('.home-still img[src]').length === 3")
+                page.wait_for_timeout(1200)
+                later = hits[before:]
+                self.assertGreaterEqual(len(later), 3)
+                self.assertTrue(all("fresh=1" in hit["url"] for hit in later[:3]))
             finally:
                 browser.close()
 

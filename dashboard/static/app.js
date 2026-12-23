@@ -142,10 +142,12 @@
     return route;
   }
 
-  const PREVIEW_MS = 180000;
-  const PREVIEW_STALE_MS = 120000;
+  const PREVIEW_MS = 30000;
+  const PREVIEW_STALE_MS = 25000;
+  const PREVIEW_STAGGER_MS = 400;
   const BIRD_MS = 50000;
   const REFRESH_MS = 60000;
+  let previewTimers = [];
 
   function fit() {
     // zoom, not transform: a scaled stage blocks touch scrolling in Chromium.
@@ -589,12 +591,14 @@
     return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }).format(new Date());
   }
 
+  function previewUrl(camId, fresh) {
+    const gen = state.previewGen || 0;
+    return "/api/cameras/preview/" + encodeURIComponent(camId) + "?v=" + gen + (fresh ? "&fresh=1" : "");
+  }
+
   function camStill(cam, index) {
     if (state.demo || !cam || !cam.id) return state.demo ? CAM_IMG[index % CAM_IMG.length] : "";
-    const gen = state.previewGen || 0;
-    const fresh = state.previewFresh ? "&fresh=1" : "";
-    if (state.previewFresh) state.previewAt = Date.now();
-    return "/api/cameras/preview/" + encodeURIComponent(cam.id) + "?v=" + gen + fresh;
+    return previewUrl(cam.id, !!state.previewFresh);
   }
 
   function camPicture(cam, index, profile) {
@@ -623,25 +627,48 @@
     return (cam && cam.name) || (index === 0 ? "Yard" : index === 1 ? "Lower Barn" : "Cattle Shed");
   }
 
-  function homeStill(cam, index) {
+  function homeStill(cam, index, big) {
     const item = cam || { name: homeCameraName(null, index) };
     const src = camStill(item, index);
     const real = !state.demo && item.id;
+    const delayed = !!(real && src && index > 0);
     const picture = src
-      ? `<img src="${esc(src)}" alt="${esc(item.name || "")}" data-preview="${esc(item.id || "")}" onerror="this.closest('.feed').classList.add('offline')">`
+      ? `<img ${delayed ? `data-src="${esc(src)}"` : `src="${esc(src)}"`} alt="${esc(item.name || "")}" data-preview="${esc(item.id || "")}" data-home-cam="${index}" onerror="this.closest('.feed').classList.add('offline')">`
       : "";
-    return `<div class="feed still ${real && !src ? "offline" : ""}">${picture}
+    return `<div class="feed still ${big ? "big" : ""} ${real && !src ? "offline" : ""}">${picture}
       <div class="shade"></div>
       <div class="off">Camera offline</div>
       <div class="when">updated <span class="stamp">${esc(clockStamp())}</span></div>
-      <div class="lbl" data-home="cam-label">${esc(homeCameraName(item, index))}</div>
+      <div class="lbl" data-home="cam-label-${index}">${esc(homeCameraName(item, index))}</div>
       <button class="hit" type="button" data-go="cameras" data-cam="${index}" aria-label="Open ${esc(homeCameraName(item, index))}"></button>
     </div>`;
   }
 
-  function homePills(cams) {
-    const selected = state.camIndex || 0;
-    return `<div class="cam-pills">${cams.slice(0, 3).map((cam, index) => `<button type="button" data-go="cameras" data-cam="${index}" class="${index === selected ? "on" : ""}">${esc(homeCameraName(cam, index))}</button>`).join("")}</div>`;
+  function homeGrid(cams) {
+    const count = Math.min(3, Math.max(1, cams.length));
+    return `<div class="home-still"><div class="cg n${count}">
+      ${cams.slice(0, 3).map((cam, index) => homeStill(cam, index, index === 0)).join("")}
+    </div></div>`;
+  }
+
+  function clearPreviewTimers() {
+    previewTimers.forEach((timer) => clearTimeout(timer));
+    previewTimers = [];
+  }
+
+  function armHomeStillLoads() {
+    clearPreviewTimers();
+    const pending = [...document.querySelectorAll(".home-still img[data-src]")];
+    pending.forEach((image, index) => {
+      const timer = setTimeout(() => {
+        if (!image.isConnected || state.route !== "home") return;
+        const next = image.dataset.src;
+        if (!next) return;
+        image.src = next;
+        image.removeAttribute("data-src");
+      }, (index + 1) * PREVIEW_STAGGER_MS);
+      previewTimers.push(timer);
+    });
   }
 
   function stopPlayers() {
@@ -705,8 +732,6 @@
     const showEufy = featureOn("eufy");
     const spot = showSpot ? (state.spotify || {}) : {};
     const cams = homeCameras();
-    const selected = Math.min(state.camIndex || 0, Math.max(0, cams.length - 1));
-    const cam = cams[selected] || cams[0];
     const events = showEufy ? eufyEvents() : [];
     const days = (w.daily || []).slice(0, 5);
     const place = (state.config && state.config.placeDetail) || "Cropton";
@@ -740,11 +765,8 @@
           <div class="fc" data-home="forecast">${forecastHtml(days)}</div>
         </section>
         <section class="glass cams">
-          <div class="ch">${icon("camera", 28)} Cameras <span class="src" data-home="cam-src">${esc(homeCameraName(cam, selected))}</span></div>
-          <div class="home-still">
-            ${homeStill(cam, selected)}
-            ${homePills(cams)}
-          </div>
+          <div class="ch">${icon("camera", 28)} Cameras <span class="src" data-home="cam-src">${cams.length === 1 ? "1 still" : cams.length + " stills"}</span></div>
+          ${homeGrid(cams)}
         </section>
         <div class="side">
           ${showSpot ? spotifyHomeCard(spot) : ""}
@@ -758,9 +780,12 @@
           <div class="evs">${events.map((ev) => `<button class="ev" type="button" data-go="eufy">${ev.image ? img(ev.image, "", ev.name) : ""}<div><div class="n">${esc(ev.name)}</div><div class="s">${esc(ev.detail)}</div></div></button>`).join("") || '<p class="empty">Open Eufy to see the latest picture. Eufy does not share those pictures without signing in.</p>'}</div>
         </section>` : ""}
       </div></div>`;
+    if (state.previewFresh) state.previewAt = Date.now();
     state.previewFresh = false;
     if (!state.previewAt) state.previewAt = Date.now();
     state.homeLayout = (showSpot ? "s" : "") + (showEufy ? "e" : "");
+    state.homeCamCount = cams.length;
+    armHomeStillLoads();
     const birdBody = document.querySelector('[data-home="bird-body"]');
     if (birdBody) birdBody.dataset.sig = birdSig();
     const forecast = document.querySelector('[data-home="forecast"]');
@@ -843,19 +868,20 @@
       birdBody.innerHTML = birdHomeBody();
     }
     const cams = homeCameras();
-    const selected = Math.min(state.camIndex || 0, Math.max(0, cams.length - 1));
-    const cam = cams[selected] || cams[0];
-    setText("cam-src", homeCameraName(cam, selected));
-    setText("cam-label", homeCameraName(cam, selected));
-    document.querySelectorAll(".cam-pills button").forEach((btn) => {
-      btn.classList.toggle("on", Number(btn.dataset.cam) === selected);
-    });
-    const image = document.querySelector(".home-still img");
-    if (image && cam && cam.id && image.dataset.preview !== cam.id) {
+    if (cams.length !== state.homeCamCount || document.querySelectorAll(".home-still .feed").length !== cams.length) {
+      state.force = true;
+      applyRoute();
+      return;
+    }
+    setText("cam-src", cams.length === 1 ? "1 still" : cams.length + " stills");
+    cams.forEach((cam, index) => {
+      setText("cam-label-" + index, homeCameraName(cam, index));
+      const image = document.querySelector('.home-still img[data-home-cam="' + index + '"]');
+      if (!image || !cam || !cam.id || image.dataset.preview === cam.id) return;
       image.dataset.preview = cam.id;
       image.alt = cam.name || "";
-      if (!state.demo) image.src = "/api/cameras/preview/" + encodeURIComponent(cam.id) + "?v=" + (state.previewGen || 0);
-    }
+      if (!state.demo) image.src = previewUrl(cam.id, false);
+    });
     patchSpotify();
   }
 
@@ -1303,6 +1329,10 @@
   function applyRoute() {
     const next = currentRoute();
     if (state.route === "cameras" && next !== "cameras") stopPlayers();
+    if (state.route === "home" && next !== "home") {
+      clearPreviewTimers();
+      state.previewBusy = false;
+    }
     if (state.route && state.route !== next && (state.route === "eufy" || state.route === "birds")) unloadHeavy();
     state.route = next;
     const showSaver = state.route === "screensaver";
@@ -1972,15 +2002,29 @@
   });
 
   function refreshHomeStills() {
-    if (state.demo) return;
+    if (state.demo || state.previewBusy) return;
+    const images = [...document.querySelectorAll(".home-still [data-preview]")];
+    if (!images.length) return;
+    state.previewBusy = true;
     state.previewAt = Date.now();
     state.previewGen = state.previewAt;
-    document.querySelectorAll(".home-still [data-preview]").forEach((image) => {
-      const id = image.dataset.preview;
-      if (!id) return;
-      const feed = image.closest(".feed");
-      if (feed) feed.classList.remove("offline");
-      image.src = "/api/cameras/preview/" + encodeURIComponent(id) + "?fresh=1&v=" + state.previewGen;
+    clearPreviewTimers();
+    images.forEach((image, index) => {
+      const timer = setTimeout(() => {
+        if (!image.isConnected || state.route !== "home") {
+          if (index === images.length - 1) state.previewBusy = false;
+          return;
+        }
+        const id = image.dataset.preview;
+        if (id) {
+          const feed = image.closest(".feed");
+          if (feed) feed.classList.remove("offline");
+          image.removeAttribute("data-src");
+          image.src = previewUrl(id, true);
+        }
+        if (index === images.length - 1) state.previewBusy = false;
+      }, index * PREVIEW_STAGGER_MS);
+      previewTimers.push(timer);
     });
     document.querySelectorAll(".home-still .stamp").forEach((el) => { el.textContent = clockStamp(); });
   }
@@ -2076,6 +2120,7 @@
       wake() { wakeFromIdle(); },
       sync() { syncBlankFromServer(); },
       patchHome,
+      refreshHomeStills,
     };
     document.documentElement.dataset.ready = "1";
   }

@@ -16,12 +16,22 @@ def shrink_jpeg(data: bytes, max_w: int = 1280, max_h: int = 800, quality: int =
         from PIL import Image
     except ImportError:
         return data
+    image = None
+    converted = None
     try:
+        Image.MAX_IMAGE_PIXELS = 12_000_000
         image = Image.open(io.BytesIO(data))
-        image = image.convert("RGB")
-        image.thumbnail((max_w, max_h))
+        converted = image.convert("RGB")
+        converted.thumbnail((max_w, max_h))
         out = io.BytesIO()
-        image.save(out, "JPEG", quality=quality, optimize=True)
+        converted.save(out, "JPEG", quality=quality, optimize=False)
         return out.getvalue()
     except Exception:
         return data
+    finally:
+        for item in (converted, image):
+            if item is not None:
+                try:
+                    item.close()
+                except Exception:
+                    pass

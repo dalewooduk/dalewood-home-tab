@@ -167,8 +167,9 @@ class PersistenceTests(unittest.TestCase):
     def test_home_stills_and_bird_poll_are_light(self):
         js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
-        self.assertIn("PREVIEW_MS = 180000", js)
-        self.assertIn("PREVIEW_STALE_MS = 120000", js)
+        self.assertIn("PREVIEW_MS = 30000", js)
+        self.assertIn("PREVIEW_STALE_MS = 25000", js)
+        self.assertIn("PREVIEW_STAGGER_MS = 400", js)
         self.assertIn("REFRESH_MS = 60000", js)
         self.assertIn("unloadHeavy", js)
         self.assertIn("Open Eufy Security", js)
@@ -176,6 +177,8 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn('const STABLE = new Set(["home"', js)
         self.assertIn("patchHome", js)
         self.assertIn("home-still", js)
+        self.assertIn("homeGrid", js)
+        self.assertNotIn("cam-pills", js)
         self.assertNotIn("ptzmini", js)
         self.assertIn('spotifyOn ? api("/api/spotify/now"', js)
         self.assertIn("/api/cameras/preview/", js)
@@ -190,8 +193,15 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("rgba(16,21,35,.96)", css.replace(" ", ""))
         server = (Path(__file__).resolve().parents[1] / "dashboard" / "server.py").read_text(encoding="utf-8")
         self.assertLess(server.index("snapshot?profile=sub&nosave=1"), server.index("frame.jpeg"))
-        self.assertIn("max_w=480", server)
-        self.assertIn("max_h=270", server)
+        self.assertIn("max_w=800", server)
+        self.assertIn("max_h=450", server)
+        self.assertIn("quality=84", server)
+        self.assertIn("PREVIEW_MAX_AGE = 25", server)
+        self.assertIn("_preview_gate", server)
+        self.assertIn("HTTP_WORKERS = 12", server)
+        self.assertIn("DashboardServer", server)
+        self.assertIn("PREVIEW_CACHE_CAP = 6", server)
+        self.assertIn(".cg{", css.replace(" ", ""))
         self.assertIn("zoom", js)
         self.assertIn("setPointerCapture", js)
         self.assertIn("denyFullscreen", js)
@@ -307,14 +317,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.4"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.5"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.3")
+            self.assertEqual(data["current"], "1.0.4")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.3"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.4"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -490,7 +500,7 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.3")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.4")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]
@@ -669,6 +679,86 @@ class PreviewTests(unittest.TestCase):
         self.assertIn("snapshot?profile=sub&nosave=1", calls[0])
         self.assertIn("frame.jpeg", calls[1])
         self.assertIn("cam_yard_sub", calls[1])
+
+    def test_home_preview_is_shrunk_to_about_800_wide(self):
+        import io
+
+        from PIL import Image
+
+        from dashboard import images
+
+        buf = io.BytesIO()
+        Image.new("RGB", (1920, 1080), (28, 74, 42)).save(buf, "JPEG", quality=90)
+        out = images.shrink_jpeg(buf.getvalue(), max_w=800, max_h=450, quality=84)
+        picture = Image.open(io.BytesIO(out))
+        self.assertEqual(picture.size, (800, 450))
+        self.assertGreater(len(out), 1000)
+        self.assertLess(len(out), len(buf.getvalue()))
+
+    def test_preview_cache_drops_the_oldest_camera(self):
+        original_fetch = server_mod._fetch_still
+        original_previews = dict(server_mod._previews)
+        server_mod._previews.clear()
+        server_mod._fetch_still = lambda cam_id: b"\xff\xd8" + cam_id.encode()
+        try:
+            for index in range(server_mod.PREVIEW_CACHE_CAP + 3):
+                shot = server_mod._preview_still(f"cam{index}", force=True)
+                self.assertTrue(shot["ok"])
+            self.assertLessEqual(len(server_mod._previews), server_mod.PREVIEW_CACHE_CAP)
+            self.assertNotIn("cam0", server_mod._previews)
+            self.assertIn(f"cam{server_mod.PREVIEW_CACHE_CAP + 2}", server_mod._previews)
+        finally:
+            server_mod._fetch_still = original_fetch
+            server_mod._previews.clear()
+            server_mod._previews.update(original_previews)
+
+    def test_birds_fetch_survives_a_dropped_connection(self):
+        def boom(*_args, **_kwargs):
+            raise ConnectionResetError("Remote end closed connection without response")
+
+        original = birds.urllib.request.urlopen
+        birds.urllib.request.urlopen = boom
+        try:
+            found, today, error = birds.fetch_recent("http://birdnetpi1.local:3001/")
+        finally:
+            birds.urllib.request.urlopen = original
+        self.assertEqual(found, [])
+        self.assertIsNone(today)
+        self.assertIn("BirdNET", error)
+
+
+class DashboardServerTests(unittest.TestCase):
+    def test_held_connections_cannot_spawn_unbounded_threads(self):
+        import socket
+
+        httpd = server_mod.DashboardServer(("127.0.0.1", 0), Handler)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        socks = []
+        try:
+            before = threading.active_count()
+            for _ in range(server_mod.HTTP_WORKERS + server_mod.HTTP_QUEUE + 6):
+                sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+                sock.sendall(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                sock.settimeout(0.4)
+                try:
+                    sock.recv(4096)
+                except OSError:
+                    pass
+                socks.append(sock)
+            time.sleep(0.2)
+            # Pool threads plus the serve thread. Never one thread per held socket.
+            self.assertLessEqual(threading.active_count(), before + server_mod.HTTP_WORKERS + 2)
+            self.assertLess(threading.active_count(), before + len(socks))
+        finally:
+            for sock in socks:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            httpd.shutdown()
+            httpd.server_close()
 
 
 class _BirdyHandler(BaseHTTPRequestHandler):

@@ -360,7 +360,7 @@ def fetch_recent(base: str, timeout: float = 4) -> tuple[list[dict], int | None,
             if birds:
                 _attach_species_images(birds, origin)
                 return birds, today, ""
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError, OSError) as exc:
             last_error = str(exc)
             continue
     if last_error:
