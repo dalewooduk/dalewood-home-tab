@@ -145,7 +145,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertNotIn("UseOzonePlatform", kiosk)
         self.assertIn(".config/dalewood-home-tab/chromium", kiosk)
         self.assertIn("--touch-events=enabled", kiosk)
-        self.assertIn("--renderer-process-limit=2", kiosk)
+        self.assertIn("--renderer-process-limit=1", kiosk)
         self.assertIn("--js-flags=--max-old-space-size=128", kiosk)
         self.assertNotIn("max-old-space-size=96", kiosk)
         self.assertIn("SingletonLock", kiosk)
@@ -192,15 +192,24 @@ class PersistenceTests(unittest.TestCase):
         self.assertNotIn("24px 0 70px", css)
         self.assertIn("rgba(16,21,35,.96)", css.replace(" ", ""))
         server = (Path(__file__).resolve().parents[1] / "dashboard" / "server.py").read_text(encoding="utf-8")
-        self.assertLess(server.index("snapshot?profile=sub&nosave=1"), server.index("frame.jpeg"))
-        self.assertIn("max_w=800", server)
-        self.assertIn("max_h=450", server)
+        self.assertLess(server.index("nosave=1"), server.index("frame.jpeg"))
+        self.assertIn('profile = "sub"', server)
+        self.assertIn("STILL_MAX_W = 800", server)
+        self.assertIn("STILL_MAX_H = 450", server)
         self.assertIn("quality=84", server)
         self.assertIn("PREVIEW_MAX_AGE = 25", server)
         self.assertIn("_preview_gate", server)
         self.assertIn("HTTP_WORKERS = 12", server)
         self.assertIn("DashboardServer", server)
-        self.assertIn("PREVIEW_CACHE_CAP = 6", server)
+        self.assertIn("PREVIEW_CACHE_CAP = 8", server)
+        self.assertIn("MALLOC_ARENA_MAX=2", (Path(__file__).resolve().parents[1] / "systemd" / "dalewood-home-tab.service").read_text(encoding="utf-8"))
+        self.assertIn("watchingLive", js)
+        self.assertIn('camQuality: "light"', js)
+        self.assertIn('data-quality="light"', js)
+        self.assertIn('data-quality="hd"', js)
+        self.assertIn("/stream?profile=", js)
+        self.assertIn("releaseStream", js)
+        self.assertIn("full=1", js)
         self.assertIn(".cg{", css.replace(" ", ""))
         self.assertIn("zoom", js)
         self.assertIn("setPointerCapture", js)
@@ -317,14 +326,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.5"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.6"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.4")
+            self.assertEqual(data["current"], "1.0.5")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.4"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.5"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -500,7 +509,7 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.4")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.5")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]
@@ -699,7 +708,7 @@ class PreviewTests(unittest.TestCase):
         original_fetch = server_mod._fetch_still
         original_previews = dict(server_mod._previews)
         server_mod._previews.clear()
-        server_mod._fetch_still = lambda cam_id: b"\xff\xd8" + cam_id.encode()
+        server_mod._fetch_still = lambda cam_id, profile="sub": b"\xff\xd8" + cam_id.encode()
         try:
             for index in range(server_mod.PREVIEW_CACHE_CAP + 3):
                 shot = server_mod._preview_still(f"cam{index}", force=True)
@@ -711,6 +720,88 @@ class PreviewTests(unittest.TestCase):
             server_mod._fetch_still = original_fetch
             server_mod._previews.clear()
             server_mod._previews.update(original_previews)
+
+    def test_repeated_shrink_does_not_climb_without_bound(self):
+        import io
+
+        from PIL import Image
+
+        from dashboard import images
+
+        buf = io.BytesIO()
+        Image.new("RGB", (2560, 1440), (40, 90, 50)).save(buf, "JPEG", quality=88)
+        raw = buf.getvalue()
+
+        def rss_kb() -> int:
+            with open("/proc/self/status", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("VmRSS:"):
+                        return int(line.split()[1])
+            return 0
+
+        images.shrink_jpeg(raw, max_w=800, max_h=450, quality=84)
+        before = rss_kb()
+        for _ in range(24):
+            out = images.shrink_jpeg(raw, max_w=1280, max_h=720, quality=80)
+            self.assertGreater(len(out), 1000)
+            self.assertLess(len(out), len(raw))
+        after = rss_kb()
+        self.assertLess(after - before, 20_000)
+
+    def test_proxied_camera_snapshot_is_shrunk_unless_full(self):
+        import io
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (1920, 1080), (20, 80, 40)).save(buf, "JPEG", quality=90)
+        raw = buf.getvalue()
+
+        class Cam(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        cam = ThreadingHTTPServer(("127.0.0.1", 0), Cam)
+        thread = threading.Thread(target=cam.serve_forever, daemon=True)
+        thread.start()
+        original = server_mod.CAMERA_ORIGIN
+        server_mod.CAMERA_ORIGIN = f"http://127.0.0.1:{cam.server_address[1]}"
+        httpd = server_mod.DashboardServer(("127.0.0.1", 0), Handler)
+        port = httpd.server_address[1]
+        serve = threading.Thread(target=httpd.serve_forever, daemon=True)
+        serve.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/cam/api/cameras/yard/snapshot?profile=main", timeout=8) as res:
+                shrunk = res.read()
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/cam/api/cameras/yard/snapshot?profile=main&full=1", timeout=8) as res:
+                full = res.read()
+            picture = Image.open(io.BytesIO(shrunk))
+            self.assertLessEqual(picture.size[0], 1280)
+            self.assertLessEqual(picture.size[1], 720)
+            self.assertLess(len(shrunk), len(raw))
+            self.assertEqual(full, raw)
+        finally:
+            server_mod.CAMERA_ORIGIN = original
+            httpd.shutdown()
+            httpd.server_close()
+            cam.shutdown()
+            cam.server_close()
+
+    def test_camera_page_uses_shrunk_stills_and_light_stream(self):
+        js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('return state.camQuality === "hd" ? "main" : "sub"', js)
+        self.assertIn("startPlayer(cam, liveProfile())", js)
+        self.assertNotIn('startPlayer(cam, "main")', js)
+        self.assertIn("watchingLive()", js)
+        self.assertIn('imgEl.removeAttribute("src")', js)
 
     def test_birds_fetch_survives_a_dropped_connection(self):
         def boom(*_args, **_kwargs):

@@ -126,19 +126,19 @@ args=(
   --disable-session-crashed-bubble
   --disable-background-networking
   --disable-component-update
-  --disable-features=Translate,TranslateUI,MediaRouter,OptimizationHints,InterestFeedContentSuggestions
   --check-for-update-interval=31536000
   --autoplay-policy=no-user-gesture-required
   --password-store=basic
   --overscroll-history-navigation=0
   --touch-events=enabled
-  --renderer-process-limit=2
+  --renderer-process-limit=1
   --enable-low-end-device-mode
   --enable-gpu-rasterization
   --disable-gpu-shader-disk-cache
-  --disk-cache-size=33554432
-  --media-cache-size=33554432
+  --disk-cache-size=16777216
+  --media-cache-size=8388608
   --js-flags=--max-old-space-size=128
+  --disable-features=Translate,TranslateUI,MediaRouter,OptimizationHints,InterestFeedContentSuggestions,BackForwardCache
   --user-data-dir="$profile"
   --load-extension="$ext"
   --disable-extensions-except="$ext"
