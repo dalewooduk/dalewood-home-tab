@@ -45,22 +45,40 @@ def parse_arp(text: str, mac: str) -> str:
     return ""
 
 
-def is_private(ip: str) -> bool:
+def _ipv4(ip: str) -> ipaddress.IPv4Address | None:
+    """Parse an IPv4 address. IPv6, including ULA and link-local, is ignored."""
+    text = (ip or "").split("%", 1)[0].strip()
     try:
-        return ipaddress.ip_address(ip).is_private
+        addr = ipaddress.ip_address(text)
     except ValueError:
-        return False
+        return None
+    if isinstance(addr, ipaddress.IPv4Address):
+        return addr
+    return None
+
+
+def is_private(ip: str) -> bool:
+    addr = _ipv4(ip)
+    return bool(addr and addr.is_private)
 
 
 def hosts_on_same_lan(ip: str) -> list[str]:
     """The other addresses in a /24, skipping the address we were given."""
+    addr = _ipv4(ip)
+    if addr is None:
+        return []
     try:
-        network = ipaddress.ip_network(ip + "/24", strict=False)
+        network = ipaddress.ip_network(str(addr) + "/24", strict=False)
     except ValueError:
+        return []
+    if not isinstance(network, ipaddress.IPv4Network):
         return []
     if not network.is_private:
         return []
-    return [str(host) for host in network.hosts() if str(host) != ip]
+    # A /24 has 256 addresses. Anything larger must never be expanded.
+    if network.num_addresses > 512:
+        return []
+    return [str(host) for host in network.hosts() if str(host) != str(addr)]
 
 
 def looks_like_gateway(payload) -> bool:
@@ -70,9 +88,8 @@ def looks_like_gateway(payload) -> bool:
 
 
 def _probe_ok(ip: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(ip)
-    except ValueError:
+    addr = _ipv4(ip)
+    if addr is None:
         return False
     return addr.is_private or addr.is_loopback
 
@@ -106,8 +123,11 @@ def local_addresses() -> list[str]:
     try:
         proc = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2, check=False)
         for part in (proc.stdout or "").split():
-            if is_private(part) and part not in found:
-                found.append(part)
+            addr = _ipv4(part)
+            if addr and addr.is_private:
+                text = str(addr)
+                if text not in found:
+                    found.append(text)
     except (OSError, subprocess.TimeoutExpired):
         pass
     if found:
@@ -116,8 +136,11 @@ def local_addresses() -> list[str]:
         hostname = socket.gethostname()
         for item in socket.getaddrinfo(hostname, None, socket.AF_INET):
             ip = item[4][0]
-            if is_private(ip) and ip not in found:
-                found.append(ip)
+            addr = _ipv4(ip)
+            if addr and addr.is_private:
+                text = str(addr)
+                if text not in found:
+                    found.append(text)
     except OSError:
         pass
     return found

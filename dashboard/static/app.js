@@ -60,7 +60,7 @@
     cameras: [],
     camIndex: 0,
     grid: false,
-    camQuality: "light",
+    camQuality: "hd",
     health: null,
     system: null,
     frame: null,
@@ -1045,12 +1045,18 @@
   }
 
   function fsPad() {
-    return `<div class="fs-pad" aria-label="Move the camera">
-      <span></span><button type="button" data-ptz="0,1,0" aria-label="Tilt up">${icon("up", 34)}</button><span></span>
-      <button type="button" data-ptz="-1,0,0" aria-label="Pan left">${icon("left", 34)}</button>
-      <span></span>
-      <button type="button" data-ptz="1,0,0" aria-label="Pan right">${icon("right", 34)}</button>
-      <span></span><button type="button" data-ptz="0,-1,0" aria-label="Tilt down">${icon("down", 34)}</button><span></span>
+    return `<div class="fs-controls">
+      <div class="fs-pad" aria-label="Move the camera">
+        <span></span><button type="button" data-ptz="0,1,0" aria-label="Tilt up">${icon("up", 34)}</button><span></span>
+        <button type="button" data-ptz="-1,0,0" aria-label="Pan left">${icon("left", 34)}</button>
+        <span></span>
+        <button type="button" data-ptz="1,0,0" aria-label="Pan right">${icon("right", 34)}</button>
+        <span></span><button type="button" data-ptz="0,-1,0" aria-label="Tilt down">${icon("down", 34)}</button><span></span>
+      </div>
+      <div class="fs-zoom" aria-label="Zoom the camera">
+        <button type="button" data-ptz="0,0,1" aria-label="Zoom in">+</button>
+        <button type="button" data-ptz="0,0,-1" aria-label="Zoom out">−</button>
+      </div>
     </div>`;
   }
 

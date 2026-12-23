@@ -224,17 +224,21 @@ body.cam-expanded .cam-picture{position:absolute;inset:0;width:100%;height:100%;
 .daynight button{flex:1;min-height:80px;border-radius:20px;background:rgba(255,255,255,.08);font-size:26px;font-weight:750}
 .daynight button.on{background:#3b6cff}
 .daynight-float{display:none}
-body.cam-expanded .daynight-float{display:flex;position:absolute;left:20px;right:20px;bottom:22px;z-index:6}
+body.cam-expanded .daynight-float{display:flex;position:absolute;left:50%;right:auto;bottom:16px;z-index:6;width:auto;gap:8px;transform:translateX(-50%)}
+body.cam-expanded .daynight-float button{flex:0 0 auto;min-width:92px;min-height:52px;padding:0 18px;border-radius:16px;background:rgba(0,0,0,.42);color:#fff;font-size:20px;font-weight:700}
 .quality{display:flex;gap:10px;width:100%}
 .quality button{flex:1;min-height:64px;border-radius:20px;background:rgba(255,255,255,.08);font-size:22px;font-weight:750}
 .quality button.on{background:#3b6cff}
 .quality-float{display:none}
 body.cam-expanded .quality-float{display:flex;position:absolute;left:20px;top:22px;width:280px;z-index:6}
 body.cam-expanded .quality-float button{min-height:72px;background:rgba(0,0,0,.45);color:#fff}
-.fs-pad{display:none}
-body.cam-expanded .fs-pad{display:grid;position:absolute;right:28px;bottom:124px;z-index:8;grid-template-columns:repeat(3,78px);grid-template-rows:repeat(3,78px);gap:8px}
-.fs-pad button{background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.38);border-radius:22px;color:rgba(255,255,255,.70);display:flex;align-items:center;justify-content:center;touch-action:manipulation}
-.fs-pad button:active,.fs-pad button.held{background:rgba(0,0,0,.46);border-color:rgba(255,255,255,.62);color:rgba(255,255,255,.92)}
+.fs-controls,.fs-pad,.fs-zoom{display:none}
+body.cam-expanded .fs-controls{display:flex;position:absolute;right:28px;bottom:84px;z-index:8;align-items:flex-end;gap:12px}
+body.cam-expanded .fs-pad{display:grid;grid-template-columns:repeat(3,78px);grid-template-rows:repeat(3,78px);gap:8px}
+body.cam-expanded .fs-zoom{display:flex;flex-direction:column;gap:8px}
+.fs-pad button,.fs-zoom button{background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.38);border-radius:22px;color:rgba(255,255,255,.70);display:flex;align-items:center;justify-content:center;touch-action:manipulation}
+.fs-zoom button{width:78px;height:78px;font-size:40px;font-weight:650;line-height:1}
+.fs-pad button:active,.fs-pad button.held,.fs-zoom button:active,.fs-zoom button.held{background:rgba(0,0,0,.46);border-color:rgba(255,255,255,.62);color:rgba(255,255,255,.92)}
 .fs-pad svg{opacity:.72}
 .fs-pad button:active svg,.fs-pad button.held svg{opacity:.95}
 .frame-fallback{margin:auto;max-width:820px;padding:48px;text-align:center}
