@@ -326,14 +326,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.7"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.8"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.6")
+            self.assertEqual(data["current"], "1.0.7")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.6"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.7"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -539,7 +539,7 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.6")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.7")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]

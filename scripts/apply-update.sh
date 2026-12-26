@@ -38,4 +38,7 @@ log=$(sudo -u "$user" /usr/local/bin/dalewood-home-tab update 2>&1) || {
   write_status error "${line:-The update did not finish. This Pi is still on the old version.}"
   exit 1
 }
+if [ -x /opt/dalewood-home-tab/scripts/install-splash.sh ]; then
+  bash /opt/dalewood-home-tab/scripts/install-splash.sh >/dev/null 2>&1 || true
+fi
 write_status ok ""

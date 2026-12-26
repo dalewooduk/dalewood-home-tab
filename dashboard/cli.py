@@ -132,6 +132,9 @@ def do_update(root: Path = ROOT) -> str:
     """Download the latest dashboard and restart it. Settings are not opened."""
     message = git_update(root)
     install_units(root)
+    splash = root / "scripts" / "install-splash.sh"
+    if splash.is_file():
+        subprocess.run(["bash", str(splash)], check=False)
     restart_services()
     restart_kiosk(root)
     return message

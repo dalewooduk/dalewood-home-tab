@@ -54,14 +54,142 @@ def weather() -> dict:
             {"label": "22:00", "temp": 2, "rain": 0, "code": "snow", "text": "Frosty"},
         ],
         "daily": [
-            {"label": "Today", "high": 6, "low": 2, "code": "rain", "text": "Light rain"},
-            {"label": "Sun", "high": 5, "low": 1, "code": "cloud", "text": "Cloudy"},
-            {"label": "Mon", "high": 7, "low": 3, "code": "rain", "text": "Rain"},
-            {"label": "Tue", "high": 4, "low": 0, "code": "snow", "text": "Frosty start"},
-            {"label": "Wed", "high": 6, "low": 2, "code": "cloud-sun", "text": "Brighter"},
+            {"label": "Today", "high": 6, "low": 2, "code": "rain", "text": "Light rain", "rain": 3.6, "rainChance": 80, "wind": 18, "windDir": "WSW"},
+            {"label": "Sun", "high": 5, "low": 1, "code": "cloud", "text": "Cloudy", "rain": 0.4, "rainChance": 30, "wind": 14, "windDir": "W"},
+            {"label": "Mon", "high": 7, "low": 3, "code": "rain", "text": "Rain", "rain": 6.2, "rainChance": 75, "wind": 22, "windDir": "SW"},
+            {"label": "Tue", "high": 4, "low": 0, "code": "snow", "text": "Frosty start", "rain": 1.1, "rainChance": 40, "wind": 12, "windDir": "NW"},
+            {"label": "Wed", "high": 6, "low": 2, "code": "cloud-sun", "text": "Brighter", "rain": 0.0, "rainChance": 15, "wind": 10, "windDir": "N"},
         ],
         "history": history,
+        "forecastSource": "ukmo",
         "error": "",
+    }
+
+
+def weather_history(metric: str = "temp", span: str = "24h") -> dict:
+    hours = 24 if span != "7d" else 24 * 7
+    step = 1 if span != "7d" else 3
+    points = []
+    for index in range(0, hours + 1, step):
+        hour = index
+        day = hour / 24
+        wave = ((hour % 24) - 6) / 18
+        temp = round(1.6 + 2.4 * max(0, min(1, wave)) + 0.4 * ((day % 3) - 1), 1)
+        rain = round(0.2 + (0.6 if 10 <= (hour % 24) <= 16 else 0.0) + (0.3 if int(day) % 2 else 0), 1)
+        wind = round(12 + 6 * abs(((hour % 12) / 12) - 0.5) * 2 + (day % 2), 1)
+        label = f"{hour % 24:02d}:00" if span != "7d" else f"D{hour // 24 + 1} {hour % 24:02d}:00"
+        value = {"temp": temp, "rain": rain, "wind": wind}.get(metric, temp)
+        points.append({"t": label, "ts": index, "value": value, "temp": temp, "rain": rain, "wind": wind})
+    units = {"temp": "°C", "rain": "mm/h", "wind": "km/h"}
+    return {
+        "ok": True,
+        "metric": metric,
+        "range": "7d" if span == "7d" else "24h",
+        "unit": units.get(metric, ""),
+        "source": "demo",
+        "points": points,
+        "error": "",
+    }
+
+
+def radar() -> dict:
+    featured = {
+        "hex": "400a12",
+        "callsign": "BAW142",
+        "registration": "G-XWBA",
+        "type": "A320",
+        "lat": 54.34,
+        "lon": -0.72,
+        "altitudeFt": 34000,
+        "speedKt": 445,
+        "speedMph": 512,
+        "heading": 315,
+        "verticalRate": 0,
+        "phase": "cruising",
+        "onGround": False,
+        "distanceMi": 6.4,
+        "bearing": 45,
+        "bearingLabel": "NE",
+        "military": False,
+        "category": "narrowbody",
+        "route": {
+            "origin": "LHR",
+            "destination": "MAN",
+            "originCity": "London",
+            "destinationCity": "Manchester",
+            "airline": "BAW",
+            "airlineName": "British Airways",
+            "plausible": True,
+        },
+    }
+    military = {
+        "hex": "43c12a",
+        "callsign": "RRR1234",
+        "registration": "ZZ330",
+        "type": "A332",
+        "lat": 54.22,
+        "lon": -0.91,
+        "altitudeFt": 28000,
+        "speedKt": 410,
+        "speedMph": 472,
+        "heading": 90,
+        "verticalRate": -200,
+        "phase": "cruising",
+        "onGround": False,
+        "distanceMi": 4.1,
+        "bearing": 220,
+        "bearingLabel": "SW",
+        "military": True,
+        "category": "military",
+        "route": {
+            "origin": "",
+            "destination": "",
+            "originCity": "Military",
+            "destinationCity": "Priority traffic",
+            "airline": "",
+            "airlineName": "Royal Air Force",
+            "plausible": False,
+        },
+    }
+    other = {
+        "hex": "406abc",
+        "callsign": "EZY81",
+        "registration": "G-EZAB",
+        "type": "A319",
+        "lat": 54.41,
+        "lon": -0.66,
+        "altitudeFt": 22000,
+        "speedKt": 380,
+        "speedMph": 437,
+        "heading": 180,
+        "verticalRate": -800,
+        "phase": "descending",
+        "onGround": False,
+        "distanceMi": 11.2,
+        "bearing": 30,
+        "bearingLabel": "NE",
+        "military": False,
+        "category": "narrowbody",
+        "route": {
+            "origin": "GLA",
+            "destination": "BHX",
+            "originCity": "Glasgow",
+            "destinationCity": "Birmingham",
+            "airline": "EZY",
+            "airlineName": "easyJet",
+            "plausible": True,
+        },
+    }
+    aircraft = [military, featured, other]
+    return {
+        "ok": True,
+        "nearby": 4,
+        "aircraft": aircraft,
+        "featured": military,
+        "error": "",
+        "lat": 54.294,
+        "lon": -0.840,
+        "source": "demo",
     }
 
 
@@ -71,10 +199,18 @@ def birds() -> dict:
         "today": 37,
         "error": "",
         "birds": [
-            {"name": "Robin", "confidence": 96, "time": "14:52", "place": "Garden feeder", "image": "/assets/robin.jpg"},
-            {"name": "Blue Tit", "confidence": 91, "time": "14:37", "place": "Garden feeder", "image": "/assets/bluetit.jpg"},
-            {"name": "Blackbird", "confidence": 88, "time": "14:10", "place": "Garden feeder", "image": "/assets/blackbird.jpg"},
-            {"name": "Wren", "confidence": 84, "time": "13:48", "place": "Hedge", "image": "/assets/wren.jpg"},
+            {"name": "Robin", "scientificName": "Erithacus rubecula", "confidence": 96, "time": "14:52", "place": "Garden feeder", "image": "/assets/robin.jpg"},
+            {"name": "Blue Tit", "scientificName": "Cyanistes caeruleus", "confidence": 91, "time": "14:37", "place": "Garden feeder", "image": "/assets/bluetit.jpg"},
+            {"name": "Blackbird", "scientificName": "Turdus merula", "confidence": 88, "time": "14:10", "place": "Garden feeder", "image": "/assets/blackbird.jpg"},
+            {"name": "Wren", "scientificName": "Troglodytes troglodytes", "confidence": 84, "time": "13:48", "place": "Hedge", "image": "/assets/wren.jpg"},
+        ],
+        "notifications": [
+            {"name": "Robin", "scientificName": "Erithacus rubecula", "confidence": 96, "time": "14:52", "kind": "watched", "title": "Robin heard", "body": "On your watchlist · heard 14:52", "image": "/assets/robin.jpg"},
+            {"name": "Blue Tit", "scientificName": "Cyanistes caeruleus", "confidence": 91, "time": "14:37", "kind": "heard", "title": "Blue Tit heard", "body": "Garden feeder", "image": "/assets/bluetit.jpg"},
+            {"name": "Blackbird", "scientificName": "Turdus merula", "confidence": 88, "time": "14:10", "kind": "heard", "title": "Blackbird heard", "body": "Garden feeder", "image": "/assets/blackbird.jpg"},
+            {"name": "Wren", "scientificName": "Troglodytes troglodytes", "confidence": 84, "time": "13:48", "kind": "back", "title": "Wren is back", "body": "First since 12 Nov · heard 13:48", "image": "/assets/wren.jpg"},
+            {"name": "Robin", "scientificName": "Erithacus rubecula", "confidence": 93, "time": "13:21", "kind": "heard", "title": "Robin heard", "body": "Garden feeder", "image": "/assets/robin.jpg"},
+            {"name": "Blue Tit", "scientificName": "Cyanistes caeruleus", "confidence": 86, "time": "12:58", "kind": "heard", "title": "Blue Tit heard", "body": "Garden feeder", "image": "/assets/bluetit.jpg"},
         ],
     }
 
@@ -133,6 +269,6 @@ def system() -> dict:
             {"mac": "00:11:22:33:44:66", "name": "Yard speaker", "connected": False, "paired": True},
         ],
         "bluetoothOk": True,
-        "version": "1.0.6",
+        "version": "1.0.7",
         "demo": True,
     }
