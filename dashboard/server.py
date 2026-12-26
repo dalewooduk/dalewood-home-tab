@@ -23,7 +23,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, birds, demo, discover, hostops, images, photos, radar, spotify_api, versioncheck, weather
+from . import __version__, aircraft_photos, birds, demo, discover, hostops, images, photos, radar, spotify_api, versioncheck, weather
 from .configstore import Store, config_path_from_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -182,6 +182,9 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/media/sized/drive/"):
                 self._drive_photo(urllib.parse.unquote(path[len("/media/sized/drive/") :].split("?")[0]))
                 return
+            if path == "/media/aircraft":
+                self._aircraft_photo(query)
+                return
             if path.startswith("/api/cameras/preview/"):
                 self._camera_preview(urllib.parse.unquote(path[len("/api/cameras/preview/") :].split("?")[0]), query)
                 return
@@ -195,6 +198,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/weather": self._weather_route,
                 "/api/weather/history": self._weather_history_route,
                 "/api/radar": self._radar_route,
+                "/api/radar/photo-meta": self._radar_photo_meta,
                 "/api/birds": self._birds_route,
                 "/api/spotify/now": self._spotify_now,
                 "/api/spotify/login": self._spotify_login,
@@ -377,6 +381,40 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, demo.radar())
             return
         self._send(200, radar.snapshot(lat, lon))
+
+    def _radar_photo_args(self, query: dict) -> tuple[str, str, str, bool]:
+        hex_id = (query.get("hex") or [""])[0]
+        registration = (query.get("reg") or [""])[0]
+        icao_type = (query.get("type") or [""])[0]
+        military = (query.get("mil") or [""])[0] in {"1", "true", "yes"}
+        return hex_id, registration, icao_type, military
+
+    def _radar_photo_meta(self, query: dict) -> None:
+        hex_id, registration, icao_type, military = self._radar_photo_args(query)
+        meta = aircraft_photos.lookup(hex_id, registration, icao_type, military)
+        payload = {
+            "ok": bool(meta.get("ok")),
+            "source": meta.get("source") or "svg",
+            "photographer": meta.get("photographer") or "",
+            "credit": meta.get("credit") or "",
+            "kind": meta.get("kind") or "svg",
+            "typeName": meta.get("typeName") or "",
+            "url": aircraft_photos.local_photo_url(hex_id, registration, icao_type, military),
+        }
+        self._send(200, payload)
+
+    def _aircraft_photo(self, query: dict) -> None:
+        hex_id, registration, icao_type, military = self._radar_photo_args(query)
+        data, _meta = aircraft_photos.thumbnail(hex_id, registration, icao_type, military)
+        if not data:
+            self._send(404, {"error": "No aircraft photo."})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=180")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _birds_route(self, query: dict) -> None:
         if self._demo(query):

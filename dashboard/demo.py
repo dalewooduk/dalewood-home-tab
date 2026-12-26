@@ -94,7 +94,7 @@ def weather_history(metric: str = "temp", span: str = "24h") -> dict:
 
 def radar() -> dict:
     featured = {
-        "hex": "400a12",
+        "hex": "4076e8",
         "callsign": "BAW142",
         "registration": "G-XWBA",
         "type": "A320",
@@ -123,7 +123,7 @@ def radar() -> dict:
         },
     }
     military = {
-        "hex": "43c12a",
+        "hex": "43c6f3",
         "callsign": "RRR1234",
         "registration": "ZZ330",
         "type": "A332",
@@ -152,7 +152,7 @@ def radar() -> dict:
         },
     }
     other = {
-        "hex": "406abc",
+        "hex": "400d8c",
         "callsign": "EZY81",
         "registration": "G-EZAB",
         "type": "A319",
@@ -269,6 +269,6 @@ def system() -> dict:
             {"mac": "00:11:22:33:44:66", "name": "Yard speaker", "connected": False, "paired": True},
         ],
         "bluetoothOk": True,
-        "version": "1.0.7",
+        "version": "1.0.8",
         "demo": True,
     }
