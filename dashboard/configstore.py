@@ -48,8 +48,8 @@ def default_config() -> dict:
         "setupComplete": False,
         "placeName": "Dalewood Farm",
         "placeDetail": "Cropton",
-        "latitude": 54.283,
-        "longitude": -0.850,
+        "latitude": 54.294,
+        "longitude": -0.840,
         "timezone": "Europe/London",
         "ecowitt": {
             "applicationKey": "",
@@ -68,6 +68,7 @@ def default_config() -> dict:
         "cameras": deepcopy(DEFAULT_CAMERAS),
         "drive": {"folder": "", "apiKey": "", "localDir": ""},
         "birdnet": {"url": "http://birdnetpi1.local:3001/"},
+        "metoffice": {"apiKey": ""},
         "eufy": {"url": "https://mysecurity.eufylife.com", "names": "Driveway\nField Gate\nBarn Side"},
         # Spotify and Eufy stay in the program, and off the screen, until turned on in Settings.
         "features": {"spotify": False, "eufy": False},
@@ -132,6 +133,7 @@ class Store:
                 ("spotify", "refreshToken"),
                 ("spotify", "accessToken"),
                 ("drive", "apiKey"),
+                ("metoffice", "apiKey"),
             ):
                 old = str((self._data.get(group) or {}).get(key) or "")
                 new = str((merged.get(group) or {}).get(key) or "")

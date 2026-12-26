@@ -298,22 +298,36 @@ def parse_gateway(payload: dict) -> dict:
     }
 
 
-def parse_cloud_history(payload: dict) -> list[dict]:
-    data = (payload or {}).get("data") or {}
-    outdoor = data.get("outdoor") or {}
-    block = outdoor.get("temperature") or {}
-    unit = str(block.get("unit") or "C")
+def _history_pairs(block) -> tuple[list[tuple], str]:
+    if not isinstance(block, dict):
+        return [], ""
+    unit = str(block.get("unit") or "")
     listing = block.get("list") or {}
-    points = []
+    pairs: list[tuple] = []
     if isinstance(listing, dict):
-        pairs = listing.items()
+        pairs = list(listing.items())
     elif isinstance(listing, list):
-        pairs = []
         for item in listing:
             if isinstance(item, dict):
                 pairs.append((item.get("time"), item.get("value")))
-    else:
-        pairs = []
+    return pairs, unit
+
+
+def _history_block(data: dict, *path: str):
+    node = data
+    for key in path:
+        if not isinstance(node, dict):
+            return {}
+        node = node.get(key) or {}
+    return node if isinstance(node, dict) else {}
+
+
+def parse_cloud_history(payload: dict) -> list[dict]:
+    data = (payload or {}).get("data") or {}
+    block = _history_block(data, "outdoor", "temperature")
+    pairs, unit = _history_pairs(block)
+    unit = unit or "C"
+    points = []
     for stamp, raw in pairs:
         value = to_celsius(_num(raw), unit)
         try:
@@ -324,6 +338,42 @@ def parse_cloud_history(payload: dict) -> list[dict]:
             continue
         points.append({"ts": ts, "temp": round(value, 1)})
     points.sort(key=lambda item: item["ts"])
+    return points
+
+
+def parse_cloud_history_series(payload: dict) -> list[dict]:
+    """Temperature, rain and wind from one Ecowitt history reply, lined up by time."""
+    data = (payload or {}).get("data") or {}
+    rain_group = data.get("rainfall") or data.get("rainfall_piezo") or data.get("rain") or {}
+    series = {
+        "temp": (_history_block(data, "outdoor", "temperature"), "temp"),
+        "rainRate": (rain_group.get("rain_rate") if isinstance(rain_group, dict) else {}, "rain"),
+        "rainToday": (rain_group.get("daily") if isinstance(rain_group, dict) else {}, "rain"),
+        "windSpeed": (_history_block(data, "wind", "wind_speed"), "wind"),
+        "windGust": (_history_block(data, "wind", "wind_gust"), "wind"),
+    }
+    by_ts: dict[int, dict] = {}
+    for field, (block, kind) in series.items():
+        pairs, unit = _history_pairs(block if isinstance(block, dict) else {})
+        for stamp, raw in pairs:
+            try:
+                ts = int(stamp)
+            except (TypeError, ValueError):
+                continue
+            number = _num(raw)
+            if number is None:
+                continue
+            if kind == "temp":
+                value = to_celsius(number, unit or "C")
+            elif kind == "rain":
+                value = to_mm(number, unit or "mm")
+            else:
+                value = to_kmh(number, unit or "km/h")
+            if value is None:
+                continue
+            row = by_ts.setdefault(ts, {"ts": ts})
+            row[field] = round(value, 1)
+    points = [by_ts[key] for key in sorted(by_ts)]
     return points
 
 
@@ -374,6 +424,10 @@ def parse_open_meteo(payload: dict, tz_name: str) -> dict:
     highs = daily.get("temperature_2m_max") or []
     lows = daily.get("temperature_2m_min") or []
     day_codes = daily.get("weather_code") or []
+    rains = daily.get("precipitation_sum") or []
+    chances = daily.get("precipitation_probability_max") or []
+    winds = daily.get("wind_speed_10m_max") or []
+    wind_dirs = daily.get("wind_direction_10m_dominant") or []
     sunrises = daily.get("sunrise") or []
     sunsets = daily.get("sunset") or []
     for index, stamp in enumerate(day_times[:5]):
@@ -386,6 +440,7 @@ def parse_open_meteo(payload: dict, tz_name: str) -> dict:
             label = "Today"
         else:
             label = moment.strftime("%a")
+        wind_deg = wind_dirs[index] if index < len(wind_dirs) else None
         days.append(
             {
                 "label": label,
@@ -393,6 +448,10 @@ def parse_open_meteo(payload: dict, tz_name: str) -> dict:
                 "low": round(float(lows[index])) if index < len(lows) and lows[index] is not None else None,
                 "code": ic,
                 "text": text,
+                "rain": round(float(rains[index]), 1) if index < len(rains) and rains[index] is not None else None,
+                "rainChance": round(float(chances[index])) if index < len(chances) and chances[index] is not None else None,
+                "wind": round(float(winds[index])) if index < len(winds) and winds[index] is not None else None,
+                "windDir": compass_point(wind_deg) if wind_deg is not None else "",
             }
         )
 
@@ -413,6 +472,7 @@ def parse_open_meteo(payload: dict, tz_name: str) -> dict:
         "sunset": clock(sunsets[0] if sunsets else ""),
         "forecastHigh": days[0]["high"] if days else None,
         "forecastLow": days[0]["low"] if days else None,
+        "source": payload.get("forecastSource") or "ukmo",
     }
 
 
@@ -541,6 +601,38 @@ def fetch_cloud_history(application_key: str, api_key: str, mac: str, tz_name: s
     return parse_cloud_history(payload)
 
 
+def fetch_cloud_history_range(
+    application_key: str,
+    api_key: str,
+    mac: str,
+    tz_name: str,
+    hours: int = 24,
+) -> list[dict]:
+    """Last 24 hours at 5-minute steps, or last 7 days at 30-minute steps."""
+    zone = local_zone(tz_name)
+    now = datetime.now(zone)
+    span = 24 if hours <= 24 else 24 * 7
+    start = now.timestamp() - span * 3600
+    start_dt = datetime.fromtimestamp(start, zone)
+    cycle = "5min" if span <= 24 else "30min"
+    query = urllib.parse.urlencode(
+        {
+            "application_key": application_key,
+            "api_key": api_key,
+            "mac": norm_mac(mac),
+            "start_date": start_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "end_date": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "cycle_type": cycle,
+            "call_back": "outdoor,wind,rainfall,rainfall_piezo",
+            "temp_unitid": 1,
+            "wind_speed_unitid": 7,
+            "rainfall_unitid": 12,
+        }
+    )
+    payload = _get_json("https://api.ecowitt.net/api/v3/device/history?" + query, timeout=18)
+    return parse_cloud_history_series(payload)
+
+
 def fetch_gateway(ip: str) -> dict:
     host = (ip or "").strip().removeprefix("http://").removeprefix("https://").split("/")[0]
     if not host:
@@ -549,20 +641,143 @@ def fetch_gateway(ip: str) -> dict:
     return parse_gateway(payload)
 
 
-def fetch_forecast(latitude: float, longitude: float, tz_name: str) -> dict:
+def fetch_forecast(latitude: float, longitude: float, tz_name: str, metoffice_key: str = "") -> dict:
+    if (metoffice_key or "").strip():
+        try:
+            parsed = fetch_metoffice_daily(latitude, longitude, tz_name, metoffice_key.strip())
+            if parsed.get("daily"):
+                return parsed
+        except Exception:
+            pass
     query = urllib.parse.urlencode(
         {
             "latitude": latitude,
             "longitude": longitude,
             "current": "weather_code",
             "hourly": "temperature_2m,precipitation,weather_code",
-            "daily": "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant",
             "timezone": tz_name or "Europe/London",
             "forecast_days": 5,
+            "models": "ukmo_seamless",
+            "wind_speed_unit": "kmh",
         }
     )
     payload = _get_json("https://api.open-meteo.com/v1/forecast?" + query, timeout=12)
-    return parse_open_meteo(payload, tz_name or "Europe/London")
+    parsed = parse_open_meteo(payload, tz_name or "Europe/London")
+    parsed["source"] = "ukmo"
+    return parsed
+
+
+def fetch_metoffice_daily(latitude: float, longitude: float, tz_name: str, api_key: str) -> dict:
+    """Optional Met Office DataHub site-specific daily forecast. Unused unless a key is saved."""
+    query = urllib.parse.urlencode(
+        {
+            "latitude": latitude,
+            "longitude": longitude,
+            "excludeParameterMetadata": "true",
+            "includeLocationName": "true",
+        }
+    )
+    req = urllib.request.Request(
+        "https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point/daily?" + query,
+        headers={"User-Agent": "DalewoodHomeTab/1.0", "Accept": "application/json", "apikey": api_key},
+    )
+    with urllib.request.urlopen(req, timeout=12) as res:
+        payload = json.loads(res.read().decode("utf-8", "replace"))
+    return parse_metoffice_daily(payload, tz_name or "Europe/London")
+
+
+def parse_metoffice_daily(payload: dict, tz_name: str) -> dict:
+    zone = local_zone(tz_name)
+    features = payload.get("features") if isinstance(payload, dict) else None
+    props = {}
+    if isinstance(features, list) and features and isinstance(features[0], dict):
+        props = features[0].get("properties") or {}
+    series = props.get("timeSeries") if isinstance(props, dict) else None
+    if not isinstance(series, list):
+        return {"condition": "", "icon": "cloud", "hourly": [], "daily": [], "sunrise": "", "sunset": "", "source": "metoffice"}
+    days = []
+    for item in series[:5]:
+        if not isinstance(item, dict):
+            continue
+        stamp = str(item.get("time") or "")[:10]
+        try:
+            moment = datetime.fromisoformat(stamp)
+        except ValueError:
+            continue
+        high = item.get("dayMaxScreenTemperature")
+        low = item.get("nightMinScreenTemperature")
+        rain = item.get("dayProbabilityOfPrecipitation")
+        amount = item.get("dayPrecipitationAmount") or item.get("nightPrecipitationAmount")
+        wind = item.get("midday10MWindSpeed") or item.get("midnight10MWindSpeed")
+        wind_deg = item.get("midday10MWindDirection")
+        code = item.get("daySignificantWeatherCode")
+        text, icon = _metoffice_weather(code)
+        days.append(
+            {
+                "label": "Today" if not days else moment.strftime("%a"),
+                "high": round(float(high)) if high is not None else None,
+                "low": round(float(low)) if low is not None else None,
+                "code": icon,
+                "text": text,
+                "rain": round(float(amount), 1) if amount is not None else None,
+                "rainChance": round(float(rain)) if rain is not None else None,
+                "wind": round(float(wind) * 3.6) if wind is not None else None,
+                "windDir": compass_point(wind_deg) if wind_deg is not None else "",
+            }
+        )
+    first = days[0] if days else {}
+    return {
+        "condition": first.get("text") or "",
+        "icon": first.get("code") or "cloud",
+        "hourly": [],
+        "daily": days,
+        "sunrise": "",
+        "sunset": "",
+        "forecastHigh": first.get("high"),
+        "forecastLow": first.get("low"),
+        "source": "metoffice",
+    }
+
+
+def _metoffice_weather(code) -> tuple[str, str]:
+    try:
+        value = int(code)
+    except (TypeError, ValueError):
+        return ("", "cloud")
+    mapping = {
+        0: ("Clear", "sun"),
+        1: ("Sunny", "sun"),
+        2: ("Partly cloudy", "cloud-sun"),
+        3: ("Partly cloudy", "cloud-sun"),
+        5: ("Mist", "fog"),
+        6: ("Fog", "fog"),
+        7: ("Cloudy", "cloud"),
+        8: ("Overcast", "cloud"),
+        9: ("Light rain shower", "rain"),
+        10: ("Light rain shower", "rain"),
+        11: ("Drizzle", "drizzle"),
+        12: ("Light rain", "rain"),
+        13: ("Heavy rain shower", "rain"),
+        14: ("Heavy rain shower", "rain"),
+        15: ("Heavy rain", "rain"),
+        16: ("Sleet shower", "snow"),
+        17: ("Sleet shower", "snow"),
+        18: ("Sleet", "snow"),
+        19: ("Hail shower", "rain"),
+        20: ("Hail shower", "rain"),
+        21: ("Hail", "rain"),
+        22: ("Light snow shower", "snow"),
+        23: ("Light snow shower", "snow"),
+        24: ("Light snow", "snow"),
+        25: ("Heavy snow shower", "snow"),
+        26: ("Heavy snow shower", "snow"),
+        27: ("Heavy snow", "snow"),
+        28: ("Thunder shower", "storm"),
+        29: ("Thunder shower", "storm"),
+        30: ("Thunder", "storm"),
+    }
+    return mapping.get(value, ("Mixed", "cloud"))
 
 
 class WeatherCache:

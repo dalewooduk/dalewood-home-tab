@@ -54,6 +54,13 @@
     config: null,
     weather: null,
     birds: null,
+    radar: null,
+    graph: null,
+    graphRange: "24h",
+    graphMetric: "",
+    radarOpen: false,
+    radarPick: "",
+    birdyFrame: false,
     spotify: null,
     photos: [],
     photoIndex: 0,
@@ -148,6 +155,8 @@
   const PREVIEW_STAGGER_MS = 400;
   const BIRD_MS = 50000;
   const REFRESH_MS = 60000;
+  const RADAR_MS = 20000;
+  const SAVER_MS = 50000;
   let previewTimers = [];
 
   function fit() {
@@ -721,6 +730,233 @@
     return hero + `<div class="bl">${rows}</div>`;
   }
 
+  const SILHOUETTE = {
+    widebody: "M8 34h18l10-8h78l16 8h18l-8 6H118l-8 10H86l-6 12H62l4-12H28l-8-6H8z",
+    narrowbody: "M10 34h16l8-6h70l14 6h16l-6 6H108l-6 8H78l-4 10H58l3-10H26l-8-6H10z",
+    regional: "M14 34h14l8-5h58l12 5h14l-6 6H96l-5 8H70l-3 8H54l3-8H28l-8-6H14z",
+    turboprop: "M16 34h12l6-5h20v-8h6v8h28l10 5h12l-5 6H90l-4 8H68l-2 8H54l2-8H30l-8-6H16z",
+    bizjet: "M18 34h12l10-8h48l12 8h12l-6 6H92l-8 10H64l-4 8H50l3-8H28l-6-6H18z",
+    fighter: "M12 36h20l18-12h28l22 12h18l-10 6H96l-16 10H62l-8 8H42l6-8H22z",
+    military: "M8 34h16l10-8h86l14 8h16l-8 6H122l-8 10H88l-6 12H62l4-12H26l-8-6H8z",
+    helicopter: "M28 28h70v4H28zm18 8h36l8 8H86l-4 10H58l-2-10H38l-6-8zm-22-12h96v3H24z",
+  };
+
+  function silhouette(kind) {
+    const path = SILHOUETTE[kind] || SILHOUETTE.narrowbody;
+    return `<svg viewBox="0 0 160 64" aria-hidden="true"><path d="${path}" fill="currentColor"/></svg>`;
+  }
+
+  function featuredFlight() {
+    return (state.radar && state.radar.featured) || null;
+  }
+
+  function radarHomeCard() {
+    const flight = featuredFlight();
+    const nearby = state.radar && state.radar.nearby != null ? state.radar.nearby : "—";
+    if (!flight) {
+      return `<section class="glass radar" data-act="radar-open" data-home="radar-card">
+        <div class="ch">Flight Radar <span class="src" data-home="radar-near">${esc(nearby)} nearby</span></div>
+        <p class="empty" data-home="radar-empty">${esc((state.radar && state.radar.error) || "Listening for aircraft near Cropton.")}</p>
+        <div class="hint">Tap for live map</div>
+      </section>`;
+    }
+    const route = flight.route || {};
+    const origin = route.origin || (flight.military ? "MIL" : "—");
+    const dest = route.destination || (flight.military ? "—" : "—");
+    return `<section class="glass radar" data-act="radar-open" data-home="radar-card">
+      <div class="ch">Flight Radar <span class="src" data-home="radar-near">${esc(nearby)} nearby</span></div>
+      <div class="flap">
+        <div><div class="ap" data-home="radar-from">${esc(origin)}</div><div class="city" data-home="radar-from-city">${esc(route.originCity || "")}</div></div>
+        <div class="arrow">→</div>
+        <div><div class="ap" data-home="radar-to">${esc(dest)}</div><div class="city" data-home="radar-to-city">${esc(route.destinationCity || "")}</div></div>
+      </div>
+      <div class="who"><span class="badge" data-home="radar-call">${esc(flight.callsign || flight.hex || "")}</span>${flight.military ? '<span class="badge mil">MIL</span>' : ""}<span class="badge" data-home="radar-type">${esc(flight.type || "")}</span></div>
+      <div class="subline" data-home="radar-airline">${esc(route.airlineName || route.airline || (flight.military ? "Military" : "Aircraft"))}${flight.registration ? " · " + esc(flight.registration) : ""}</div>
+      <div class="sil" data-home="radar-sil">${silhouette(flight.category)}</div>
+      <div class="telem">
+        <div><div class="k">ALT · <span data-home="radar-phase">${esc(flight.phase || "")}</span></div><div class="v" data-home="radar-alt">${flight.altitudeFt == null ? "—" : flight.altitudeFt.toLocaleString("en-GB") + " FT"}</div></div>
+        <div><div class="k">SPD</div><div class="v" data-home="radar-spd">${flight.speedMph == null ? "—" : flight.speedMph + " MPH"}</div></div>
+        <div><div class="k">DIST</div><div class="v" data-home="radar-dist">${flight.distanceMi == null ? "—" : nice(flight.distanceMi) + " MI"}</div></div>
+        <div><div class="k">HDG</div><div class="v" data-home="radar-hdg">${flight.heading == null ? "—" : flight.heading + "°"}</div></div>
+      </div>
+      <div class="hint">Tap for live map</div>
+    </section>`;
+  }
+
+  function patchRadarHome() {
+    const card = document.querySelector('[data-home="radar-card"]');
+    if (!card) return;
+    const html = radarHomeCard();
+    const wrap = document.createElement("div");
+    wrap.innerHTML = html;
+    const next = wrap.firstElementChild;
+    if (next && card.outerHTML !== next.outerHTML) card.replaceWith(next);
+  }
+
+  function graphTitle(metric) {
+    return metric === "rain" ? "Rain" : metric === "wind" ? "Wind" : "Temperature";
+  }
+
+  function drawGraph(points, unit) {
+    if (!points || points.length < 2) return '<p class="empty">The graph fills in as readings arrive.</p>';
+    const values = points.map((p) => Number(p.value));
+    const min = Math.min.apply(null, values);
+    const max = Math.max.apply(null, values);
+    const w = 1400;
+    const h = 620;
+    const padL = 70;
+    const padB = 48;
+    const padT = 24;
+    const padR = 24;
+    const span = max - min || 1;
+    const coords = points.map((p, i) => {
+      const x = padL + (i / (points.length - 1)) * (w - padL - padR);
+      const y = padT + (1 - (Number(p.value) - min) / span) * (h - padT - padB);
+      return { x, y, p };
+    });
+    const line = coords.map((c) => c.x.toFixed(1) + "," + c.y.toFixed(1)).join(" ");
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((frac) => {
+      const y = padT + (1 - frac) * (h - padT - padB);
+      const val = min + frac * span;
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,.08)"/><text x="8" y="${(y + 5).toFixed(1)}" fill="#97a2b8" font-size="18" font-family="Inter">${esc(nice(val))}</text>`;
+    }).join("");
+    const xlabels = [0, Math.floor((points.length - 1) / 2), points.length - 1].map((i) => {
+      const c = coords[i];
+      return `<text x="${c.x.toFixed(1)}" y="${h - 12}" text-anchor="middle" fill="#97a2b8" font-size="18" font-family="Inter">${esc(points[i].t || "")}</text>`;
+    }).join("");
+    return `<svg viewBox="0 0 ${w} ${h}" id="wxgraph" role="img" aria-label="History graph">${ticks}<polyline points="${line}" fill="none" stroke="#8fc1ff" stroke-width="4" stroke-linejoin="round"/>${xlabels}<text x="${w - padR}" y="20" text-anchor="end" fill="#dbe2ef" font-size="18" font-family="Inter">${esc(unit || "")}</text></svg>`;
+  }
+
+  async function openGraph(metric) {
+    state.graphMetric = metric;
+    const modal = document.getElementById("wxmodal");
+    modal.hidden = false;
+    modal.innerHTML = `<section class="glass sheet"><div class="head"><h2>${esc(graphTitle(metric))}</h2><button class="close" type="button" data-act="wx-close">Close</button></div>
+      <div class="ranges"><button type="button" data-act="wx-range" data-range="24h" class="${state.graphRange === "24h" ? "on" : ""}">Last 24 hours</button><button type="button" data-act="wx-range" data-range="7d" class="${state.graphRange === "7d" ? "on" : ""}">Last 7 days</button></div>
+      <div class="graphread" id="graphread">Loading…</div>
+      <div class="graphwrap" id="graphwrap"><p class="empty">Loading history…</p></div></section>`;
+    try {
+      const data = await api("/api/weather/history?metric=" + encodeURIComponent(metric) + "&range=" + encodeURIComponent(state.graphRange) + (state.demo ? "&demo=1" : ""));
+      state.graph = data;
+      const wrap = document.getElementById("graphwrap");
+      const read = document.getElementById("graphread");
+      if (wrap) wrap.innerHTML = drawGraph(data.points || [], data.unit || "");
+      if (read) read.textContent = data.points && data.points.length ? (data.source || "") + " · " + (data.unit || "") : (data.error || "No history yet.");
+      bindGraphHover(data);
+    } catch (err) {
+      const wrap = document.getElementById("graphwrap");
+      if (wrap) wrap.innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+    }
+  }
+
+  function bindGraphHover(data) {
+    const svg = document.getElementById("wxgraph");
+    const read = document.getElementById("graphread");
+    if (!svg || !data || !data.points || !data.points.length) return;
+    const showAt = (event) => {
+      const rect = svg.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / rect.width;
+      const index = Math.max(0, Math.min(data.points.length - 1, Math.round(x * (data.points.length - 1))));
+      const point = data.points[index];
+      if (read && point) read.textContent = (point.t || "") + " · " + nice(point.value) + " " + (data.unit || "");
+    };
+    svg.addEventListener("pointermove", showAt);
+    svg.addEventListener("pointerdown", showAt);
+  }
+
+  function closeGraph() {
+    const modal = document.getElementById("wxmodal");
+    if (modal) { modal.hidden = true; modal.innerHTML = ""; }
+    state.graphMetric = "";
+  }
+
+  function openRadarMap() {
+    state.radarOpen = true;
+    const modal = document.getElementById("radarmap");
+    modal.hidden = false;
+    modal.innerHTML = `<section class="glass sheet"><div class="head"><h2>Live radar · Cropton</h2><button class="close" type="button" data-act="radar-close">Close</button></div>
+      <div class="graphwrap"><canvas id="radar-canvas" width="1600" height="860"></canvas></div>
+      <div class="radarinfo" id="radarinfo">Tap an aircraft for details. Military traffic is shown in amber.</div></section>`;
+    paintRadarMap();
+    const canvas = document.getElementById("radar-canvas");
+    if (canvas) canvas.addEventListener("pointerdown", onRadarTap);
+  }
+
+  function closeRadarMap() {
+    state.radarOpen = false;
+    state.radarPick = "";
+    const modal = document.getElementById("radarmap");
+    if (modal) { modal.hidden = true; modal.innerHTML = ""; }
+  }
+
+  function paintRadarMap() {
+    const canvas = document.getElementById("radar-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = "#081018";
+    ctx.fillRect(0, 0, w, h);
+    const cx = w / 2;
+    const cy = h / 2;
+    const maxR = Math.min(w, h) * 0.42;
+    ctx.strokeStyle = "rgba(143,193,255,.28)";
+    ctx.lineWidth = 2;
+    [0.33, 0.66, 1].forEach((frac) => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+    ctx.fillStyle = "#dbe2ef";
+    ctx.font = "22px Inter, sans-serif";
+    ctx.fillText("Cropton", cx + 10, cy - 10);
+    ctx.fillStyle = "#8fc1ff";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+    ctx.fill();
+    const aircraft = (state.radar && state.radar.aircraft) || [];
+    const lat0 = (state.radar && state.radar.lat) || 54.294;
+    const lon0 = (state.radar && state.radar.lon) || -0.840;
+    aircraft.forEach((item) => {
+      const dist = Number(item.distanceMi || 0);
+      const bearing = Number(item.bearing || 0) * Math.PI / 180;
+      const r = Math.min(maxR, (dist / 46) * maxR);
+      const x = cx + Math.sin(bearing) * r;
+      const y = cy - Math.cos(bearing) * r;
+      item._x = x;
+      item._y = y;
+      ctx.fillStyle = item.military ? "#f0b24a" : "#8fc1ff";
+      ctx.beginPath();
+      ctx.arc(x, y, item.military ? 9 : 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#eef2f8";
+      ctx.font = "16px Inter, sans-serif";
+      ctx.fillText((item.military ? "MIL " : "") + (item.callsign || item.hex || ""), x + 12, y + 4);
+    });
+    void lat0; void lon0;
+  }
+
+  function onRadarTap(event) {
+    const canvas = event.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+    const aircraft = (state.radar && state.radar.aircraft) || [];
+    let best = null;
+    let bestD = 28;
+    aircraft.forEach((item) => {
+      const d = Math.hypot((item._x || 0) - x, (item._y || 0) - y);
+      if (d < bestD) { bestD = d; best = item; }
+    });
+    const info = document.getElementById("radarinfo");
+    if (!info) return;
+    if (!best) {
+      info.textContent = "Tap an aircraft for details. Military traffic is shown in amber.";
+      return;
+    }
+    info.textContent = [best.military ? "MIL" : "", best.callsign, best.type, best.registration, best.altitudeFt != null ? best.altitudeFt + " ft" : "", best.speedMph != null ? best.speedMph + " mph" : "", best.distanceMi != null ? best.distanceMi + " mi " + (best.bearingLabel || "") : ""].filter(Boolean).join(" · ");
+  }
+
   function spotifyHomeCard(spot) {
     return `<section class="glass spot">
       <div class="ch">${icon("spotify", 28)} Spotify <span class="src" data-home="spot-device">${esc(spot.device || "This Pi")}</span></div>
@@ -766,15 +1002,12 @@
             <div style="margin-left:auto;text-align:right"><div class="k">Rain rate</div><div class="v"><span data-home="rain-rate">${nice(w.rainRate)}</span> <small>mm/h</small></div><div class="k">Solar</div><div class="v"><span data-home="solar">${nice(w.solar, 0)}</span> <small>W/m²</small></div></div>
           </div>
           <div class="wgrid">
-            ${statMini("drop", "Humidity", nice(w.humidity, 0) + "%", "humidity")}
             ${statMini("rain", "Rain today", nice(w.rainToday) + " mm", "rain-today")}
-            ${statMini("gauge", "Pressure", nice(w.pressure, 0) + " hPa", "pressure")}
-            ${statMini("sun", "UV index", (w.uv == null ? "—" : nice(w.uv, 0)) + (w.uvLabel ? " · " + esc(w.uvLabel) : ""), "uv")}
             ${statMini("thermo", "Indoor", nice(w.indoorTemp) + "°", "indoor")}
-            ${statMini("drop", "Indoor humidity", nice(w.indoorHumidity, 0) + "%", "indoor-humidity")}
           </div>
           <div class="fc" data-home="forecast">${forecastHtml(days)}</div>
         </section>
+        ${radarHomeCard()}
         <section class="glass cams">
           <div class="ch">${icon("camera", 28)} Cameras <span class="src" data-home="cam-src">${cams.length === 1 ? "1 still" : cams.length + " stills"}</span></div>
           ${homeGrid(cams)}
@@ -860,12 +1093,9 @@
     setText("wind-gust", nice(w.windGust, 0));
     setText("rain-rate", nice(w.rainRate));
     setText("solar", nice(w.solar, 0));
-    setText("humidity", nice(w.humidity, 0) + "%");
     setText("rain-today", nice(w.rainToday) + " mm");
-    setText("pressure", nice(w.pressure, 0) + " hPa");
-    setText("uv", (w.uv == null ? "—" : nice(w.uv, 0)) + (w.uvLabel ? " · " + w.uvLabel : ""));
     setText("indoor", nice(w.indoorTemp) + "°");
-    setText("indoor-humidity", nice(w.indoorHumidity, 0) + "%");
+    patchRadarHome();
     const forecast = document.querySelector('[data-home="forecast"]');
     const fcSig = forecastSig(days);
     if (forecast && forecast.dataset.sig !== fcSig) {
@@ -965,27 +1195,30 @@
           </div>
           <div class="spark">${spark(w.history)}</div>
         </section>
-        <section class="glass windcard"><div class="ch">Wind</div>${compass(w.windDeg)}
+        <section class="glass windcard tapstat" data-act="wx-graph" data-metric="wind"><div class="ch">Wind <span class="src">Tap for graph</span></div>${compass(w.windDeg)}
           <div class="windfacts"><div>Direction<br><b>${esc(w.windDir || "—")}</b></div><div>Speed<br><b>${nice(w.windSpeed, 0)}</b> km/h</div><div>Gust<br><b>${nice(w.windGust, 0)}</b> km/h</div></div>
         </section>
         <div class="stattiles">
+          ${statTile("Temperature", nice(w.temp) + "°", "temp")}
+          ${statTile("Rain today", nice(w.rainToday) + " mm", "rain")}
           ${statTile("Humidity", nice(w.humidity, 0) + "%")}
-          ${statTile("Rain today", nice(w.rainToday) + " mm")}
           ${statTile("Rain rate", nice(w.rainRate) + " mm/h")}
           ${statTile("Pressure", nice(w.pressure, 0) + " hPa")}
           ${statTile("UV index", (w.uv == null ? "—" : nice(w.uv, 0)) + (w.uvLabel ? " · " + w.uvLabel : ""))}
           ${statTile("Solar", nice(w.solar, 0) + " W/m²")}
+          ${statTile("Indoor humidity", nice(w.indoorHumidity, 0) + "%")}
         </div>
         <section class="glass hours"><div class="ch">Next hours <span class="src">Forecast</span></div>
           <div class="hourrow">${hours.map((hour) => `<div><div>${esc(hour.label)}</div><div style="color:#8fc1ff">${icon(conditionIcon(hour.code), 32)}</div><div class="t">${nice(hour.temp, 0)}°</div><div class="mm">${hour.rain ? nice(hour.rain) + " mm" : ""}</div></div>`).join("")}</div>
         </section>
-        <section class="glass fiveday"><div class="ch">5-day forecast</div>
-          ${days.map((day) => `<div class="dayline"><span class="nm">${esc(day.label)}</span>${icon(conditionIcon(day.code), 26)}<span class="tx">${esc(day.text || "")}</span><span class="hl">${nice(day.high, 0)}° ${nice(day.low, 0)}°</span></div>`).join("")}
+        <section class="glass fiveday"><div class="ch">5-day forecast <span class="src">${esc((w.forecastSource || "Met Office") === "metoffice" ? "Met Office" : "Met Office UK")}</span></div>
+          ${days.map((day) => `<div class="dayline"><span class="nm">${esc(day.label)}</span>${icon(conditionIcon(day.code), 26)}<span class="tx">${esc(day.text || "")}</span><span class="hl">${nice(day.high, 0)}° ${nice(day.low, 0)}°</span><div class="meta">${day.rainChance != null ? esc(day.rainChance) + "% rain" : ""}${day.rain != null ? " · " + nice(day.rain) + " mm" : ""}${day.wind != null ? " · " + esc(day.windDir || "") + " " + nice(day.wind, 0) + " km/h" : ""}</div></div>`).join("")}
         </section>
       </div></div>`;
   }
-  function statTile(label, value) {
-    return `<section class="glass stat"><div class="k">${esc(label)}</div><div class="v">${value}</div></section>`;
+  function statTile(label, value, metric) {
+    const tap = metric ? ` tap" data-act="wx-graph" data-metric="${esc(metric)}` : "";
+    return `<section class="glass stat${tap}"><div class="k">${esc(label)}${metric ? " · graph" : ""}</div><div class="v">${value}</div></section>`;
   }
 
   function renderCameras() {
@@ -1136,22 +1369,43 @@
     };
   }
 
+  function birdNotes() {
+    const notes = (state.birds && state.birds.notifications) || [];
+    if (notes.length) return notes;
+    return ((state.birds && state.birds.birds) || []).map((bird) => ({
+      name: bird.name,
+      scientificName: bird.scientificName,
+      confidence: bird.confidence,
+      time: bird.time,
+      title: (bird.name || "Bird") + " heard",
+      body: bird.place || "",
+      image: bird.image,
+    }));
+  }
+
+  function birdFeedHtml() {
+    const notes = birdNotes();
+    if (!notes.length) return `<p class="empty">${esc((state.birds && state.birds.error) || "Waiting for Birdy notifications.")}</p>`;
+    return notes.map((note) => `<div class="note">${birdPhoto(note)}<div><div class="nm">${esc(note.name)}</div><div class="bd">${esc(note.title || note.body || "")}</div></div><div class="tm">${esc(note.time || "")}${note.confidence != null ? "<br>" + note.confidence + "%" : ""}</div></div>`).join("");
+  }
+
   function renderBirds() {
     const url = (state.config && state.config.birdnet && state.config.birdnet.url) || "";
     const list = (state.birds && state.birds.birds) || [];
-    view.className = "scroll";
-    if (!state.demo && url) {
+    view.className = "";
+    if (!state.demo && url && state.birdyFrame) {
       view.innerHTML = `<div class="framewrap"><iframe title="BirdNET" src="${esc(url)}" allow="autoplay"></iframe></div>`;
       return;
     }
     const latest = list[0];
-    view.innerHTML = `<div class="page">${pageHead("BirdNET", state.demo ? "Latest birds · preview" : "Birdy")}
+    view.innerHTML = `<div class="page">${pageHead("BirdNET", state.demo ? "Latest birds · preview" : "Birdy notifications")}
       <div class="birdpage">
         <section class="glass" style="padding:22px">${latest ? `<div class="hero">${birdPhoto(latest)}<div class="shade"></div><div class="c">${latest.confidence == null ? "" : latest.confidence + "%"}</div><div class="t"><div class="n">${esc(latest.name)}</div><div class="s">${esc(latest.time)} · ${latest.confidence == null ? "" : latest.confidence + "%"}</div></div></div>` : `<p class="empty">${esc((state.birds && state.birds.error) || "Waiting for Birdy.")}</p>`}
-          <p class="hint">${state.birds && state.birds.today != null ? state.birds.today + " detections today. The list updates on its own." : "The list updates on its own."}</p>
+          <p class="hint">${state.birds && state.birds.today != null ? state.birds.today + " detections today. The feed updates on its own." : "The feed updates on its own."}</p>
+          ${url && !state.demo ? `<button class="ghost openbirdy" type="button" data-act="open-birdy">Open Birdy</button>` : ""}
         </section>
-        <section class="glass birdlist"><div class="ch">Recent</div>
-          ${list.map((bird) => `<div class="r bl"><span class="r">${birdPhoto(bird)} ${esc(bird.name)}</span><span class="tm">${esc(bird.time)}${bird.confidence != null ? " · " + bird.confidence + "%" : ""}</span></div>`).join("")}
+        <section class="glass birdlist birdfeed"><div class="ch">Notifications</div>
+          ${birdFeedHtml()}
         </section>
       </div></div>`;
   }
@@ -1177,6 +1431,7 @@
             ${field("Station MAC address", "mac", eco.mac)}
             ${field("Application key (ecowitt.net → profile → Private Center)", "applicationKey", eco.applicationKey, "text", true)}
             ${field("Gateway IP, only if it was not found on its own", "gatewayIp", eco.gatewayIp)}
+            ${field("Met Office DataHub key, only if you have one (optional)", "metofficeKey", (cfg.metoffice || {}).apiKey, "password", true)}
           </div>`)}
         ${card("Spotify and Eufy", "Both are hidden until you tick a box and tap Save. Sign-in details stay on this Pi, and the terminal command for a Spotify Client ID still works.", `
           <label class="check"><input type="checkbox" name="feature-spotify" ${featureOn("spotify") ? "checked" : ""}> Show Spotify</label>
@@ -1194,7 +1449,7 @@
             ${field("Google API key, only if the link on its own does not work", "driveKey", drive.apiKey, "text", true)}
             ${field("Folder on this Pi", "localDir", drive.localDir || "")}
           </div>`)}
-        ${card("BirdNET", "BirdNET opens your Birdy page.", `
+        ${card("BirdNET", "BirdNET shows the latest bird and Birdy notifications. Open Birdy from that page if you want the full Birdy dashboard.", `
           <div class="fields">
             ${field("BirdNET address", "birdUrl", (cfg.birdnet || {}).url, "text", true)}
           </div>`)}
@@ -1348,7 +1603,7 @@
     const clock = nowParts();
     const spot = featureOn("spotify") ? (state.spotify || {}) : null;
     const bird = state.birds && state.birds.birds && state.birds.birds[0];
-    saver.innerHTML = `<div class="photo" style="background-image:url('${esc(photo.url)}')"></div><div class="veil"></div>
+    saver.innerHTML = `<div class="photo"><img src="${esc(photo.url)}" alt=""></div><div class="veil"></div>
       <div class="clockwrap"><div class="clock" data-clock>${esc(clock.time)}</div><div class="date">${esc(clock.long)}</div><div class="place">${esc((state.config && state.config.placeName) || "Dalewood Farm")} · ${esc((state.config && state.config.placeDetail) || "Cropton")}</div></div>
       <div class="wx"><div>${icon(conditionIcon(w.icon), 72)}</div><div><div class="t">${nice(w.temp, 0)}°</div><div class="d">${esc(w.condition || "")}</div><div class="d">Feels like ${nice(w.feels, 0)}° · ${esc(w.windDir || "")} ${nice(w.windSpeed, 0)} km/h</div></div></div>
       <div class="bottom">
@@ -1368,7 +1623,10 @@
       clearPreviewTimers();
       state.previewBusy = false;
     }
+    if (state.route === "birds" && next !== "birds") state.birdyFrame = false;
     if (state.route && state.route !== next && (state.route === "eufy" || state.route === "birds")) unloadHeavy();
+    if (next !== "weather") closeGraph();
+    if (next !== "home") closeRadarMap();
     state.route = next;
     const showSaver = state.route === "screensaver";
     saver.hidden = !showSaver;
@@ -1410,6 +1668,7 @@
     const jobs = await Promise.allSettled([
       api("/api/weather" + q),
       api("/api/birds" + q),
+      api("/api/radar" + q),
       spotifyOn ? api("/api/spotify/now" + q) : Promise.resolve(null),
       api("/api/photos" + q),
       api("/api/health"),
@@ -1419,17 +1678,18 @@
     const val = (i, fallback) => jobs[i].status === "fulfilled" ? jobs[i].value : fallback;
     state.weather = val(0, state.weather);
     state.birds = val(1, state.birds);
+    state.radar = val(2, state.radar);
     if (spotifyOn) {
-      state.spotify = val(2, state.spotify);
+      state.spotify = val(3, state.spotify);
       if (state.spotify) state.spotify._at = Date.now();
     } else {
       state.spotify = null;
     }
-    const photoPayload = val(3, { photos: [] });
+    const photoPayload = val(4, { photos: [] });
     state.photos = photoPayload.photos || [];
-    state.health = val(4, null);
-    if (state.demo) state.system = val(5, null);
-    const cams = val(6, []);
+    state.health = val(5, null);
+    if (state.demo) state.system = val(6, null);
+    const cams = val(7, []);
     if (Array.isArray(cams) && cams.length) state.cameras = cams;
     else if (state.config && state.config.cameras) state.cameras = state.config.cameras;
   }
@@ -1457,6 +1717,10 @@
     if (get("apiKey") != null) cfg.ecowitt.apiKey = get("apiKey");
     if (get("mac") != null) cfg.ecowitt.mac = get("mac");
     if (get("gatewayIp") != null) cfg.ecowitt.gatewayIp = get("gatewayIp");
+    if (get("metofficeKey") != null) {
+      cfg.metoffice = Object.assign({ apiKey: "" }, cfg.metoffice || {});
+      cfg.metoffice.apiKey = get("metofficeKey");
+    }
     if (get("clientId") != null) cfg.spotify.clientId = get("clientId");
     if (get("clientSecret") != null) cfg.spotify.clientSecret = get("clientSecret");
     const spotBox = form.querySelector("[name=feature-spotify]");
@@ -1858,6 +2122,12 @@
     }
     if (!act) return;
     const name = act.dataset.act;
+    if (name === "wx-graph") { openGraph(act.dataset.metric || "temp"); return; }
+    if (name === "wx-close") { closeGraph(); return; }
+    if (name === "wx-range") { state.graphRange = act.dataset.range === "7d" ? "7d" : "24h"; openGraph(state.graphMetric || "temp"); return; }
+    if (name === "radar-open") { openRadarMap(); return; }
+    if (name === "radar-close") { closeRadarMap(); return; }
+    if (name === "open-birdy") { state.birdyFrame = true; state.force = true; applyRoute(); return; }
     if (name === "spot") spotifyCommand(act.dataset.cmd);
     if (name === "preset") {
       const cam = selectedCamera();
@@ -2045,6 +2315,8 @@
     if (go) { show(go.dataset.go); closePanel(); }
   });
   view.addEventListener("click", onClick);
+  document.getElementById("wxmodal").addEventListener("click", onClick);
+  document.getElementById("radarmap").addEventListener("click", onClick);
   view.addEventListener("pointerdown", onPointerDown);
   view.addEventListener("input", onInput);
   view.addEventListener("submit", (event) => {
@@ -2123,7 +2395,7 @@
     if (state.screenOff || state.route !== "screensaver" || !state.photos.length) return;
     state.photoIndex = (state.photoIndex + 1) % state.photos.length;
     renderSaver();
-  }, 20000);
+  }, SAVER_MS);
   setInterval(() => {
     if (state.screenOff || state.pointerDown || watchingLive()) return;
     refresh().then(() => {
@@ -2132,6 +2404,7 @@
       else if (state.route === "screensaver") renderSaver();
       else if (!STABLE.has(state.route)) { state.force = true; applyRoute(); }
       else if (state.route === "birds" && !document.querySelector("#view iframe")) { state.force = true; applyRoute(); }
+      else if (state.route === "weather" && state.graphMetric) openGraph(state.graphMetric);
     }).catch(() => {});
   }, REFRESH_MS);
   setInterval(() => {
@@ -2150,6 +2423,15 @@
       }
     }).catch(() => {});
   }, BIRD_MS);
+  setInterval(() => {
+    if (state.screenOff) return;
+    if (state.route !== "home" && !state.radarOpen) return;
+    api("/api/radar" + qs()).then((data) => {
+      state.radar = data;
+      if (state.route === "home") patchRadarHome();
+      if (state.radarOpen) paintRadarMap();
+    }).catch(() => {});
+  }, RADAR_MS);
 
   async function boot() {
     const params = new URLSearchParams(location.search);

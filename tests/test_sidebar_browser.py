@@ -302,7 +302,7 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
                 self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.6')")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.7')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:

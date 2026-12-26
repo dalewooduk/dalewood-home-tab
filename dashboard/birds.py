@@ -148,6 +148,70 @@ def parse_any(payload) -> tuple[list[dict], int | None]:
     return parse_detections(payload)
 
 
+def parse_notifications(payload) -> list[dict]:
+    rows = payload
+    if isinstance(payload, dict):
+        for key in ("notifications", "items", "data", "results"):
+            if isinstance(payload.get(key), list):
+                rows = payload[key]
+                break
+        else:
+            rows = []
+    if not isinstance(rows, list):
+        return []
+    notes = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("commonName") or item.get("com_name") or item.get("name") or "").strip()
+        if not name:
+            title = str(item.get("title") or "")
+            name = title.split(":")[-1].strip() if title else ""
+        if not name:
+            continue
+        sci = item.get("scientificName") or item.get("sci_name") or ""
+        notes.append(
+            {
+                "name": name,
+                "scientificName": sci.strip() if isinstance(sci, str) else "",
+                "confidence": _confidence(item),
+                "time": _when(item) or _pretty_time(str(item.get("createdAt") or "")),
+                "kind": str(item.get("kind") or "heard"),
+                "title": str(item.get("title") or name),
+                "body": str(item.get("body") or ""),
+                "place": _place(item),
+                "image": _image(item),
+            }
+        )
+    return notes
+
+
+def origin_of(base: str) -> str:
+    raw = (base or "").strip()
+    if not raw:
+        return ""
+    parts = urllib.parse.urlsplit(raw if "://" in raw else "http://" + raw)
+    return urllib.parse.urlunsplit((parts.scheme or "http", parts.netloc, "", "", "")).rstrip("/")
+
+
+def fetch_notifications(base: str, timeout: float = 4) -> list[dict]:
+    origin = origin_of(base)
+    if not origin:
+        return []
+    url = origin + "/api/notifications?limit=30"
+    req = urllib.request.Request(url, headers={"User-Agent": "DalewoodHomeTab/1.0", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            body = res.read(500_000)
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError, OSError):
+        return []
+    notes = parse_notifications(payload)
+    if notes:
+        _attach_species_images(notes, origin)
+    return notes
+
+
 def candidate_urls(base: str) -> list[str]:
     raw = (base or "").strip()
     if not raw:

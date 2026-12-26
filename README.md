@@ -67,7 +67,7 @@ dalewood-home-tab set weather --api-key YOUR_API_KEY --mac YOUR_MAC --app-key YO
 
 The line `--app-key` can be left off when the gateway is on the Wi-Fi. The dashboard restarts and the weather shows straight away.
 
-The numbers on the screen come from your station. The next hours and the 5-day row are a forecast for Cropton. The line under the big temperature is today’s temperature from the station.
+The numbers on the screen come from your station. The next hours and the 5-day row are a Met Office forecast for Cropton. The line under the big temperature is today’s temperature from the station. On the Weather page, tap Temperature, Rain today or Wind to see the last 24 hours and the last 7 days.
 
 ## Update
 
@@ -141,7 +141,7 @@ In **Settings**, type the password for each camera (the same one you use on the 
 
 On the camera’s own web page, turn on **Hikvision-CGI / ISAPI** and **RTSP**, and set the picture to **H.264** if a camera stays black.
 
-The home screen shows a still picture from each of the three cameras, refreshed every 30 seconds while Home is open, and again when you come back if a picture is older than about 25 seconds. The stills are sharper than a tiny thumbnail, and they stay still pictures so this 1 GB Pi does not have to run three live streams on Home. Each still says what time it was taken. Tap a picture to open that camera live. Live view starts on **HD**, the camera’s sharper main stream. Tap **Light** when you want the smaller stream. Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. In full screen, **+** and **−** zoom, and the arrows sit on the picture. **Day**, **Night** and **Auto** tell that camera how to handle darkness. The one that is lit is the mode the camera is in now. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
+The home screen shows a still picture from each of the three cameras, stacked as three equal landscape pictures and refreshed every 30 seconds while Home is open, and again when you come back if a picture is older than about 25 seconds. Under the weather, Flight Radar shows the nearest aircraft, and a military aircraft always comes first. Tap that card for a live radar map around Cropton. The stills are sharper than a tiny thumbnail, and they stay still pictures so this 1 GB Pi does not have to run three live streams on Home. Each still says what time it was taken. Tap a picture to open that camera live. Live view starts on **HD**, the camera’s sharper main stream. Tap **Light** when you want the smaller stream. Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. In full screen, **+** and **−** zoom, and the arrows sit on the picture. **Day**, **Night** and **Auto** tell that camera how to handle darkness. The one that is lit is the mode the camera is in now. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
 
 The camera page is the same program that already ran the Hikvision domes. It starts with the dashboard. The small video helper it needs is downloaded the first time, from the internet, into this Pi. It is not stored in the public project.
 
@@ -159,7 +159,7 @@ The home screen cannot read Eufy’s motion list (Eufy does not offer a simple f
 
 **BirdNET** opens your Birdy page, at `http://birdnetpi1.local:3001/` unless you change the address in Settings. The menu stays on top of it, the same way as Eufy.
 
-The latest-bird card asks Birdy for today’s detections (`/api/detections/today`) about every 20 seconds and updates on its own, newest first, with the bird’s name, the time and how sure Birdy was. If that computer is off, the card says so and the full BirdNET page still opens from the menu.
+The latest-bird card asks Birdy for today’s detections (`/api/detections/today`) and updates on its own, newest first, with the bird’s name, the time and how sure Birdy was. The BirdNET page shows that latest bird beside Birdy’s notifications feed (`/api/notifications`). Drag the feed with a finger or the mouse. **Open Birdy** still opens the full Birdy page. If that computer is off, the card says so.
 
 ## Screen, Wi-Fi and updates
 

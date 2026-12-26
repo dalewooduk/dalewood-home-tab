@@ -40,10 +40,11 @@ img{display:block;max-width:100%}
 .chip{display:flex;align-items:center;gap:14px;padding:14px 26px;border-radius:40px;font-size:26px;font-weight:500}
 .chip button{display:flex;align-items:center;gap:14px;font-size:26px;font-weight:500}
 .chip small{font-size:20px;color:#aeb8cc;font-weight:400}
-.grid{flex:1;display:grid;grid-template-columns:1fr 1.42fr 1.06fr;grid-template-rows:1fr 250px;gap:24px;min-height:0}
+.grid{flex:1;display:grid;grid-template-columns:1fr 1.42fr 1.06fr;grid-template-rows:1.62fr 1fr;gap:24px;min-height:0}
 .ch{display:flex;align-items:center;gap:14px;font-size:25px;font-weight:600;color:#dbe2ef}
 .ch .src{margin-left:auto;font-size:19px;font-weight:400;color:#8f9ab0}
-.wx{grid-column:1;grid-row:1/3;padding:28px 30px;display:flex;flex-direction:column;min-height:0}
+.wx{grid-column:1;grid-row:1;padding:22px 24px;display:flex;flex-direction:column;min-height:0}
+.radar{grid-column:1;grid-row:2;padding:14px 16px 12px;display:flex;flex-direction:column;min-height:0;cursor:pointer}
 .wtop{display:flex;align-items:center;gap:18px;margin-top:12px}
 .wtop .tmp{font-size:120px;font-weight:300;letter-spacing:-5px;line-height:.9}
 .wtop .cond{font-size:30px;font-weight:500}
@@ -59,16 +60,20 @@ img{display:block;max-width:100%}
 .fc .d{font-size:20px;font-weight:600;color:#cfd6e4}
 .fc .hl{font-size:22px;font-weight:600}
 .fc .hl span{color:#8f9ab0;font-weight:400;margin-left:5px}
-.cams{grid-column:2;grid-row:1;padding:22px 24px;display:flex;flex-direction:column;min-height:0}
-.main.no-eufy .grid{grid-template-rows:1fr}
-.main.no-eufy .wx,.main.no-eufy .side,.main.no-eufy .cams{grid-row:1}
+.cams{grid-column:2;grid-row:1/3;padding:22px 24px;display:flex;flex-direction:column;min-height:0}
+.main.no-eufy .grid{grid-template-rows:1.62fr 1fr}
+.main.no-eufy .wx{grid-row:1}
+.main.no-eufy .radar{grid-row:2}
+.main.no-eufy .side,.main.no-eufy .cams{grid-row:1/3}
+.main:not(.no-eufy) .grid{grid-template-rows:1.45fr .95fr 180px}
+.main:not(.no-eufy) .bottom{grid-column:2/4;grid-row:3}
 .home-still{flex:1;display:flex;flex-direction:column;margin-top:14px;min-height:0}
-.cg{flex:1;display:grid;grid-template-columns:1.55fr 1fr;grid-template-rows:1fr 1fr;gap:14px;min-height:0}
-.cg .big{grid-row:1/3}
+.cg{flex:1;display:grid;grid-template-columns:1fr;grid-template-rows:1fr 1fr 1fr;gap:14px;min-height:0}
+.cg .big{grid-row:auto}
 .cg.n1{grid-template-columns:1fr;grid-template-rows:1fr}
 .cg.n1 .big{grid-row:1}
-.cg.n2{grid-template-rows:1fr}
-.cg.n2 .feed:not(.big){grid-row:1}
+.cg.n2{grid-template-rows:1fr 1fr}
+.cg.n2 .feed:not(.big){grid-row:auto}
 .home-still .feed{min-height:0}
 .feed{position:relative;overflow:hidden;background:#1a1f2c;border-radius:22px;border:0;padding:0;text-align:left;color:#fff;min-height:0}
 .feed .hit{position:absolute;inset:0;z-index:1}
@@ -156,8 +161,9 @@ img{display:block;max-width:100%}
 .pagehead .when{margin-left:auto;text-align:right;font-size:22px;color:#aeb8cc}
 .pagehead .when b{display:block;color:#fff;font-size:32px;font-weight:500}
 
-.wxpage{flex:1;display:grid;grid-template-columns:1.35fr .95fr .9fr;grid-template-rows:1fr 300px;gap:18px;min-height:0}
+.wxpage{flex:1;display:grid;grid-template-columns:1.35fr .95fr .9fr;grid-template-rows:1fr 340px;gap:18px;min-height:0}
 .outsidecard,.windcard,.hours,.fiveday{padding:26px 28px;min-height:0}
+.fiveday{padding:18px 22px}
 .outsidecard{grid-column:1;grid-row:1;display:flex;flex-direction:column}
 .bigtemp{font-size:132px;font-weight:300;letter-spacing:-5px;line-height:.85}
 .condline{display:flex;align-items:center;gap:12px;font-size:32px;font-weight:600}
@@ -179,9 +185,10 @@ img{display:block;max-width:100%}
 .hourrow>div{text-align:center;min-width:70px}
 .hourrow .t{font-size:28px;font-weight:650;margin-top:6px}
 .hourrow .mm{font-size:16px;color:#97a2b8}
-.fiveday{grid-column:3;grid-row:2}
-.dayline{display:flex;align-items:center;gap:12px;font-size:22px;padding:7px 0}
-.dayline .nm{width:64px;font-weight:650}
+.fiveday{grid-column:3;grid-row:2;overflow:hidden}
+.fiveday .ch{margin-bottom:4px}
+.dayline{display:flex;align-items:center;gap:8px;font-size:18px;padding:2px 0}
+.dayline .nm{width:58px;font-weight:650}
 .dayline .tx{flex:1;color:#aeb8cc}
 .dayline .hl{font-weight:650}
 
@@ -275,7 +282,8 @@ body.cam-expanded .fs-zoom{display:flex;flex-direction:column;gap:8px}
 .warn{color:#ffb27a}
 
 #saver{background:#000}
-#saver .photo{position:absolute;inset:0;background:center/cover no-repeat;transition:opacity .6s}
+#saver .photo{position:absolute;inset:0;background:#000 center/cover no-repeat;transition:opacity 1.2s ease}
+#saver .photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;background:#000}
 #saver .veil{position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,16,28,.45),transparent 38%,rgba(10,16,28,.55))}
 #saver .clockwrap{position:absolute;left:120px;top:230px;text-shadow:0 4px 30px rgba(0,0,0,.45)}
 #saver .clock{font-size:220px;font-weight:300;letter-spacing:-8px}
@@ -306,3 +314,49 @@ body.cam-expanded .fs-zoom{display:flex;flex-direction:column;gap:8px}
 .kb-open #view.scroll{padding-bottom:360px}
 
 .ic{flex:none}
+
+.wx .wtop .tmp{font-size:92px}
+.tapstat{cursor:pointer}
+.tapstat:active,.windcard:active,.stattiles .stat.tap:active{transform:scale(.99)}
+.stattiles .stat.tap{cursor:pointer}
+.dayline{flex-wrap:wrap}
+.dayline .meta{width:100%;padding-left:68px;font-size:14px;color:#97a2b8;line-height:1.2}
+
+.flap{display:flex;align-items:center;gap:8px;margin-top:4px}
+.flap .ap{min-width:70px;padding:5px 8px;border-radius:10px;background:#101624;border:1px solid rgba(255,255,255,.12);text-align:center;font-weight:750;letter-spacing:1px;font-size:22px}
+.flap .city{font-size:13px;color:#97a2b8;margin-top:1px;font-weight:500;letter-spacing:0}
+.flap .arrow{color:#8fc1ff;font-size:20px}
+.radar .who{display:flex;align-items:center;gap:8px;margin-top:4px}
+.radar .badge{padding:3px 8px;border-radius:10px;background:rgba(255,255,255,.1);font-weight:750;font-size:16px}
+.radar .mil{background:#c9842a;color:#1a1206}
+.radar .subline{font-size:14px;color:#aeb8cc;margin-top:2px}
+.radar .sil{height:36px;margin:2px 0;color:#d7e6ff}
+.radar .sil svg{width:100%;height:36px}
+.telem{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:auto}
+.telem div{background:#101624;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:5px 6px 4px;text-align:center}
+.telem .k{font-size:11px;color:#8f9ab0;letter-spacing:.6px}
+.telem .v{font-size:16px;font-weight:750;margin-top:1px}
+.radar .hint{font-size:13px;color:#8f9ab0;margin-top:4px}
+
+#wxmodal,#radarmap{position:absolute;inset:0;z-index:90;background:rgba(5,8,16,.88);display:flex;align-items:center;justify-content:center;padding:48px 64px 48px 96px}
+#wxmodal[hidden],#radarmap[hidden]{display:none !important}
+.sheet{width:100%;height:100%;padding:28px 32px;display:flex;flex-direction:column;min-height:0;background:rgba(16,21,35,.96)}
+.sheet .head{display:flex;align-items:center;gap:16px}
+.sheet h2{margin:0;font-size:36px}
+.sheet .close{margin-left:auto;min-width:120px;min-height:64px;border-radius:18px;background:#fff;color:#0b1020;font-weight:750;font-size:22px}
+.ranges{display:flex;gap:10px;margin:16px 0}
+.ranges button{min-height:56px;padding:0 22px;border-radius:16px;background:rgba(255,255,255,.08);font-size:20px;font-weight:650}
+.ranges button.on{background:#3b6cff}
+.graphwrap{flex:1;min-height:0;position:relative}
+.graphwrap svg,.graphwrap canvas{width:100%;height:100%}
+.graphread{font-size:22px;color:#dbe2ef;min-height:32px}
+#radarmap canvas{width:100%;height:100%;background:#081018;border-radius:24px}
+.radarinfo{margin-top:12px;font-size:22px;color:#dbe2ef;min-height:32px}
+
+.birdfeed{flex:1;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.birdfeed .note{display:flex;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+.birdfeed .note img,.birdfeed .birdmark{width:56px;height:56px;border-radius:50%;object-fit:cover}
+.birdfeed .nm{font-size:24px;font-weight:650}
+.birdfeed .bd{font-size:16px;color:#97a2b8;margin-top:2px}
+.birdfeed .tm{margin-left:auto;text-align:right;color:#aeb8cc;font-size:18px}
+.birdpage .openbirdy{margin-top:14px}

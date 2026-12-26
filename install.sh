@@ -185,7 +185,7 @@ systemctl enable raspotify >/dev/null 2>&1 || true
 
 say "Letting the dashboard change brightness, Wi-Fi and its own restart, without asking every time"
 cat > /etc/sudoers.d/dalewood-home-tab << EOF
-${TARGET_USER} ALL=(root) NOPASSWD: /bin/systemctl restart dalewood-home-tab.service, /bin/systemctl restart dalewood-cameras.service, /bin/systemctl start --no-block dalewood-update.service, /usr/bin/systemctl start --no-block dalewood-update.service, /usr/bin/brightnessctl, /usr/bin/nmcli
+${TARGET_USER} ALL=(root) NOPASSWD: /bin/systemctl restart dalewood-home-tab.service, /bin/systemctl restart dalewood-cameras.service, /bin/systemctl start --no-block dalewood-update.service, /usr/bin/systemctl start --no-block dalewood-update.service, /usr/bin/brightnessctl, /usr/bin/nmcli, /opt/dalewood-home-tab/scripts/install-splash.sh
 EOF
 chmod 440 /etc/sudoers.d/dalewood-home-tab
 if command -v visudo >/dev/null 2>&1; then
@@ -257,7 +257,10 @@ Comment=Farm dashboard
 Exec=/opt/dalewood-home-tab/kiosk/dalewood-kiosk.sh
 X-GNOME-Autostart-enabled=true
 EOF
-chmod 755 "$DEST/kiosk/dalewood-kiosk.sh" "$DEST/scripts/restart-kiosk.sh" "$DEST/scripts/apply-update.sh" "$DEST/install.sh" "$DEST/uninstall.sh"
+chmod 755 "$DEST/kiosk/dalewood-kiosk.sh" "$DEST/scripts/restart-kiosk.sh" "$DEST/scripts/apply-update.sh" "$DEST/scripts/install-splash.sh" "$DEST/install.sh" "$DEST/uninstall.sh"
+if [ -x "$DEST/scripts/install-splash.sh" ]; then
+  bash "$DEST/scripts/install-splash.sh" || echo "The boot splash could not be installed. The dashboard will still run."
+fi
 chown -R "$TARGET_USER:$TARGET_USER" "$TARGET_HOME/.config/labwc" "$TARGET_HOME/.config/autostart"
 DALEWOOD_USER="$TARGET_USER" bash "$DEST/scripts/restart-kiosk.sh" || true
 

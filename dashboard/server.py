@@ -23,7 +23,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, birds, demo, discover, hostops, images, photos, spotify_api, versioncheck, weather
+from . import __version__, birds, demo, discover, hostops, images, photos, radar, spotify_api, versioncheck, weather
 from .configstore import Store, config_path_from_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,10 +47,16 @@ STILL_MAX_W = 800
 STILL_MAX_H = 450
 PLACEHOLDER_MAX_W = 1280
 PLACEHOLDER_MAX_H = 720
+SAVER_MAX_W = 1920
+SAVER_MAX_H = 1200
+HISTORY_CAP = 2200
+HISTORY_MAX_AGE = 7 * 24 * 3600
 _preview_flight: dict[str, threading.Event] = {}
 _preview_gate = threading.BoundedSemaphore(1)
 _bird_cache: dict = {"at": 0.0, "payload": None}
 _bird_lock = threading.Lock()
+_history_cache: dict = {"at": 0.0, "key": "", "payload": None}
+_history_lock = threading.Lock()
 _health_cache = {"at": 0.0, "cameras": False, "speaker": False}
 HTTP_WORKERS = 12
 HTTP_QUEUE = 8
@@ -187,6 +193,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/nav": self._nav,
                 "/api/config": self._config,
                 "/api/weather": self._weather_route,
+                "/api/weather/history": self._weather_history_route,
+                "/api/radar": self._radar_route,
                 "/api/birds": self._birds_route,
                 "/api/spotify/now": self._spotify_now,
                 "/api/spotify/login": self._spotify_login,
@@ -344,7 +352,31 @@ class Handler(BaseHTTPRequestHandler):
         if cached:
             self._send(200, cached)
             return
-        self._send(200, _weather.put(_load_weather(cfg)))
+        payload = _weather.put(_load_weather(cfg))
+        if payload.get("temp") is not None:
+            _append_sample(payload)
+        self._send(200, payload)
+
+    def _weather_history_route(self, query: dict) -> None:
+        metric = (query.get("metric") or ["temp"])[0]
+        span = (query.get("range") or ["24h"])[0]
+        if metric not in {"temp", "rain", "wind"}:
+            metric = "temp"
+        if span not in {"24h", "7d"}:
+            span = "24h"
+        if self._demo(query):
+            self._send(200, demo.weather_history(metric, span))
+            return
+        self._send(200, _load_weather_history(metric, span))
+
+    def _radar_route(self, query: dict) -> None:
+        cfg = _store.snapshot()
+        lat = float(cfg.get("latitude") or radar.DEFAULT_LAT)
+        lon = float(cfg.get("longitude") or radar.DEFAULT_LON)
+        if self._demo(query):
+            self._send(200, demo.radar())
+            return
+        self._send(200, radar.snapshot(lat, lon))
 
     def _birds_route(self, query: dict) -> None:
         if self._demo(query):
@@ -356,13 +388,38 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, cached)
             return
         if not _bird_lock.acquire(blocking=False):
-            self._send(200, cached or {"ok": False, "birds": [], "today": None, "error": ""})
+            self._send(200, cached or {"ok": False, "birds": [], "notifications": [], "today": None, "error": ""})
             return
         try:
             cfg = _store.snapshot()
             url = (cfg.get("birdnet") or {}).get("url") or ""
             found, today, error = birds.fetch_recent(url)
-            payload = {"ok": bool(found), "birds": found, "today": today, "error": error}
+            notes = birds.fetch_notifications(url)
+            if not notes:
+                notes = [
+                    {
+                        "name": bird.get("name"),
+                        "scientificName": bird.get("scientificName") or "",
+                        "confidence": bird.get("confidence"),
+                        "time": bird.get("time"),
+                        "kind": "heard",
+                        "title": (bird.get("name") or "Bird") + " heard",
+                        "body": bird.get("place") or "",
+                        "image": bird.get("image") or "",
+                    }
+                    for bird in found
+                ]
+            else:
+                by_sci = {str(bird.get("scientificName") or ""): bird for bird in found}
+                by_name = {str(bird.get("name") or ""): bird for bird in found}
+                for note in notes:
+                    match = by_sci.get(str(note.get("scientificName") or "")) or by_name.get(str(note.get("name") or ""))
+                    if match:
+                        if note.get("confidence") is None:
+                            note["confidence"] = match.get("confidence")
+                        if not note.get("image"):
+                            note["image"] = match.get("image") or ""
+            payload = {"ok": bool(found or notes), "birds": found, "notifications": notes, "today": today, "error": error}
             _bird_cache["at"] = time.time()
             _bird_cache["payload"] = payload
             self._send(200, payload)
@@ -646,7 +703,7 @@ class Handler(BaseHTTPRequestHandler):
         if not str(path).startswith(str(directory.resolve())) or not path.is_file():
             self._send(404, {"error": "That picture is not on this Pi."})
             return
-        self._jpeg_bytes(images.shrink_jpeg(path.read_bytes()))
+        self._jpeg_bytes(images.shrink_jpeg(path.read_bytes(), max_w=SAVER_MAX_W, max_h=SAVER_MAX_H, quality=82))
 
     def _jpeg_bytes(self, data: bytes) -> None:
         self.send_response(200)
@@ -666,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
         if dest.is_file() and dest.stat().st_size > 0:
             self._jpeg_bytes(dest.read_bytes())
             return
-        url = "https://drive.google.com/thumbnail?id=" + urllib.parse.quote(file_id) + "&sz=w1280"
+        url = "https://drive.google.com/thumbnail?id=" + urllib.parse.quote(file_id) + "&sz=w1920"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "DalewoodHomeTab/1.0"})
             with urllib.request.urlopen(req, timeout=12) as res:
@@ -674,7 +731,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self._send(502, {"error": "That Drive picture could not be fetched."})
             return
-        jpeg = images.shrink_jpeg(raw, max_w=1280, max_h=800, quality=80)
+        jpeg = images.shrink_jpeg(raw, max_w=SAVER_MAX_W, max_h=SAVER_MAX_H, quality=82)
         try:
             dest.write_bytes(jpeg)
         except OSError:
@@ -939,7 +996,7 @@ def _load_weather(cfg: dict) -> dict:
     place = cfg.get("placeDetail") or "Cropton"
     tz_name = cfg.get("timezone") or "Europe/London"
     station = None
-    history = _read_history()
+    history = [item for item in _read_history() if item.get("temp") is not None]
     error = ""
     # Never search the network here. A background task does that once and saves the address.
     gateway = (eco.get("gatewayIp") or "").strip()
@@ -961,7 +1018,12 @@ def _load_weather(cfg: dict) -> dict:
             error = _plain(exc)
     forecast = None
     try:
-        forecast = weather.fetch_forecast(float(cfg.get("latitude") or 54.283), float(cfg.get("longitude") or -0.85), tz_name)
+        forecast = weather.fetch_forecast(
+            float(cfg.get("latitude") or radar.DEFAULT_LAT),
+            float(cfg.get("longitude") or radar.DEFAULT_LON),
+            tz_name,
+            str((cfg.get("metoffice") or {}).get("apiKey") or ""),
+        )
     except Exception:
         forecast = None
     if station is None and not cloud_ready and not gateway:
@@ -983,19 +1045,132 @@ def _read_history() -> list[dict]:
         return []
     if not isinstance(data, list):
         return []
-    return [item for item in data if isinstance(item, dict) and "ts" in item and "temp" in item][-300:]
+    cutoff = int(time.time()) - HISTORY_MAX_AGE
+    rows = []
+    for item in data:
+        if not isinstance(item, dict) or "ts" not in item:
+            continue
+        try:
+            ts = int(item["ts"])
+        except (TypeError, ValueError):
+            continue
+        if ts < cutoff:
+            continue
+        if item.get("temp") is None and item.get("rainToday") is None and item.get("windSpeed") is None:
+            continue
+        rows.append(item)
+    return rows[-HISTORY_CAP:]
 
 
-def _append_sample(temp: float) -> None:
+def _append_sample(reading) -> None:
+    if isinstance(reading, (int, float)):
+        reading = {"temp": float(reading)}
+    if not isinstance(reading, dict):
+        return
     rows = _read_history()
     now = int(time.time())
     if rows and now - int(rows[-1]["ts"]) < 240:
         return
-    rows.append({"ts": now, "temp": round(temp, 1)})
-    rows = rows[-300:]
+    sample = {"ts": now}
+    if reading.get("temp") is not None:
+        sample["temp"] = round(float(reading["temp"]), 1)
+    if reading.get("rainToday") is not None:
+        sample["rainToday"] = round(float(reading["rainToday"]), 1)
+    if reading.get("rainRate") is not None:
+        sample["rainRate"] = round(float(reading["rainRate"]), 1)
+    if reading.get("windSpeed") is not None:
+        sample["windSpeed"] = round(float(reading["windSpeed"]), 1)
+    if reading.get("windGust") is not None:
+        sample["windGust"] = round(float(reading["windGust"]), 1)
+    if "temp" not in sample and "rainToday" not in sample and "windSpeed" not in sample:
+        return
+    rows.append(sample)
+    rows = rows[-HISTORY_CAP:]
     _history_path.parent.mkdir(parents=True, exist_ok=True)
     _history_path.write_text(json.dumps(rows), encoding="utf-8")
     os.chmod(_history_path, 0o600)
+
+
+def _metric_value(row: dict, metric: str, span: str):
+    if metric == "temp":
+        return row.get("temp")
+    if metric == "wind":
+        return row.get("windSpeed") if row.get("windSpeed") is not None else row.get("wind")
+    if span == "7d":
+        return row.get("rainToday") if row.get("rainToday") is not None else row.get("rain")
+    return row.get("rainRate") if row.get("rainRate") is not None else row.get("rainToday")
+
+
+def _points_from_rows(rows: list[dict], metric: str, span: str) -> list[dict]:
+    points = []
+    for row in rows:
+        value = _metric_value(row, metric, span)
+        if value is None:
+            continue
+        try:
+            ts = int(row["ts"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        stamp = datetime.fromtimestamp(ts)
+        label = stamp.strftime("%H:%M") if span == "24h" else stamp.strftime("%a %H:%M")
+        points.append({"ts": ts, "t": label, "value": round(float(value), 1)})
+    return points
+
+
+def _load_weather_history(metric: str, span: str) -> dict:
+    key = metric + ":" + span
+    now = time.time()
+    cached = _history_cache.get("payload")
+    if cached and _history_cache.get("key") == key and now - float(_history_cache.get("at") or 0) < 180:
+        return cached
+    if not _history_lock.acquire(blocking=False):
+        return cached or {"ok": False, "metric": metric, "range": span, "points": [], "unit": "", "source": "", "error": "History is still loading."}
+    try:
+        cfg = _store.snapshot()
+        eco = cfg.get("ecowitt") or {}
+        tz_name = cfg.get("timezone") or "Europe/London"
+        hours = 24 if span == "24h" else 24 * 7
+        cutoff = int(now) - hours * 3600
+        rows: list[dict] = []
+        source = "local"
+        error = ""
+        cloud_ready = all((eco.get("applicationKey"), eco.get("apiKey"), eco.get("mac")))
+        if cloud_ready:
+            try:
+                rows = weather.fetch_cloud_history_range(eco["applicationKey"], eco["apiKey"], eco["mac"], tz_name, hours)
+                source = "ecowitt"
+            except Exception as exc:  # noqa: BLE001
+                error = _plain(exc)
+                rows = []
+        local = [item for item in _read_history() if int(item.get("ts") or 0) >= cutoff]
+        if not rows:
+            rows = local
+            source = "local"
+        elif local:
+            have = {int(item["ts"]) // 300 for item in rows if item.get("ts") is not None}
+            for item in local:
+                bucket = int(item["ts"]) // 300
+                if bucket not in have:
+                    rows.append(item)
+            rows.sort(key=lambda item: int(item.get("ts") or 0))
+            source = "ecowitt+local"
+        points = _points_from_rows(rows, metric, span)
+        units = {"temp": "°C", "rain": "mm" if span == "7d" else "mm/h", "wind": "km/h"}
+        payload = {
+            "ok": bool(points),
+            "metric": metric,
+            "range": span,
+            "unit": units[metric],
+            "source": source,
+            "points": points[-400:],
+            "error": "" if points else (error or "No history yet. The graph fills in as the station reports."),
+        }
+        _history_cache["at"] = time.time()
+        _history_cache["key"] = key
+        _history_cache["payload"] = payload
+        return payload
+    finally:
+        _history_lock.release()
 
 
 def _discover_once() -> None:
@@ -1032,8 +1207,8 @@ def _sample_loop() -> None:
         time.sleep(300)
         try:
             payload = _load_weather(_store.snapshot())
-            if payload.get("temp") is not None and payload.get("source") != "demo":
-                _append_sample(float(payload["temp"]))
+            if payload.get("source") != "demo" and (payload.get("temp") is not None or payload.get("windSpeed") is not None):
+                _append_sample(payload)
                 _weather.put(payload)
         except Exception:
             continue
