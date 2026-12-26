@@ -731,19 +731,81 @@
   }
 
   const SILHOUETTE = {
-    widebody: "M8 34h18l10-8h78l16 8h18l-8 6H118l-8 10H86l-6 12H62l4-12H28l-8-6H8z",
-    narrowbody: "M10 34h16l8-6h70l14 6h16l-6 6H108l-6 8H78l-4 10H58l3-10H26l-8-6H10z",
-    regional: "M14 34h14l8-5h58l12 5h14l-6 6H96l-5 8H70l-3 8H54l3-8H28l-8-6H14z",
-    turboprop: "M16 34h12l6-5h20v-8h6v8h28l10 5h12l-5 6H90l-4 8H68l-2 8H54l2-8H30l-8-6H16z",
-    bizjet: "M18 34h12l10-8h48l12 8h12l-6 6H92l-8 10H64l-4 8H50l3-8H28l-6-6H18z",
-    fighter: "M12 36h20l18-12h28l22 12h18l-10 6H96l-16 10H62l-8 8H42l6-8H22z",
-    military: "M8 34h16l10-8h86l14 8h16l-8 6H122l-8 10H88l-6 12H62l4-12H26l-8-6H8z",
-    helicopter: "M28 28h70v4H28zm18 8h36l8 8H86l-4 10H58l-2-10H38l-6-8zm-22-12h96v3H24z",
+    widebody: `<svg viewBox="0 0 320 120" aria-hidden="true"><defs><linearGradient id="acw" x1="0" x2="1"><stop offset="0" stop-color="#d7e6ff"/><stop offset="1" stop-color="#8fb4e8"/></linearGradient></defs><ellipse cx="168" cy="86" rx="118" ry="7" fill="rgba(0,0,0,.28)"/><path fill="url(#acw)" d="M28 70c8-3 22-6 40-7l18-18h18l8 18h78c18 1 34 6 46 14 4 3 4 8-1 10H42c-10 0-16-8-14-17z"/><path fill="#9ec0ee" d="M118 63 86 28h22l38 35z"/><path fill="#c5daf8" d="M168 63l52-28h18l-28 28z"/><path fill="#7ea4dc" d="M78 70h18v16H78zM214 70h18v16h-18z"/><circle cx="86" cy="78" r="3" fill="#1b2740"/><circle cx="102" cy="78" r="3" fill="#1b2740"/><circle cx="198" cy="78" r="3" fill="#1b2740"/><circle cx="214" cy="78" r="3" fill="#1b2740"/><path fill="#6f93cc" d="M292 62l18-16h8l-10 22z"/></svg>`,
+    narrowbody: `<svg viewBox="0 0 320 120" aria-hidden="true"><defs><linearGradient id="acn" x1="0" x2="1"><stop offset="0" stop-color="#e4eeff"/><stop offset="1" stop-color="#93b6ea"/></linearGradient></defs><ellipse cx="164" cy="88" rx="112" ry="6" fill="rgba(0,0,0,.28)"/><path fill="url(#acn)" d="M30 72c10-3 24-6 42-7l16-16h16l8 16h86c16 1 30 6 40 13 4 3 3 8-2 10H44c-10 0-16-8-14-16z"/><path fill="#9ec0ee" d="M122 65 92 32h20l34 33z"/><path fill="#c5daf8" d="M176 65l46-24h16l-24 24z"/><path fill="#7ea4dc" d="M86 72h14v14H86zM206 72h14v14h-14z"/><circle cx="92" cy="79" r="2.6" fill="#1b2740"/><circle cx="108" cy="79" r="2.6" fill="#1b2740"/><circle cx="188" cy="79" r="2.6" fill="#1b2740"/><circle cx="204" cy="79" r="2.6" fill="#1b2740"/><path fill="#6f93cc" d="M286 64l16-14h8l-8 20z"/></svg>`,
+    regional: `<svg viewBox="0 0 320 120" aria-hidden="true"><ellipse cx="160" cy="88" rx="100" ry="6" fill="rgba(0,0,0,.28)"/><path fill="#d5e4fb" d="M42 74c8-3 20-5 36-6l14-14h14l7 14h70c14 1 26 5 34 12 3 3 2 7-2 8H54c-9 0-14-7-12-14z"/><path fill="#9bbbe8" d="M118 68 96 40h16l26 28z"/><path fill="#b7d0f2" d="M168 68l36-20h14l-20 20z"/><circle cx="96" cy="80" r="2.4" fill="#1b2740"/><circle cx="176" cy="80" r="2.4" fill="#1b2740"/><path fill="#6f93cc" d="M268 66l14-12h7l-7 16z"/></svg>`,
+    turboprop: `<svg viewBox="0 0 320 120" aria-hidden="true"><ellipse cx="160" cy="90" rx="104" ry="6" fill="rgba(0,0,0,.28)"/><path fill="#d7e6ff" d="M40 74c10-3 22-6 38-7l12-12h18l6 12h78c14 1 26 6 34 12 3 3 2 7-2 9H52c-9 0-14-7-12-14z"/><path fill="#9bbbe8" d="M108 42h10v28h-10zM196 42h10v28h-10z"/><path fill="#c5daf8" d="M96 48h34v6H96zM184 48h34v6h-34z"/><path fill="#8fb0e0" d="M128 67 104 40h16l28 27z"/><circle cx="92" cy="80" r="2.4" fill="#1b2740"/><circle cx="188" cy="80" r="2.4" fill="#1b2740"/><path fill="#6f93cc" d="M270 66l14-12h7l-7 16z"/></svg>`,
+    bizjet: `<svg viewBox="0 0 320 120" aria-hidden="true"><ellipse cx="162" cy="88" rx="96" ry="6" fill="rgba(0,0,0,.28)"/><path fill="#e4eeff" d="M48 74c8-2 20-5 34-6l18-16h14l6 16h72c12 1 24 5 32 11 3 3 2 7-2 8H60c-9 0-14-7-12-13z"/><path fill="#9bbbe8" d="M124 68 104 40h14l24 28z"/><path fill="#c5daf8" d="M176 68l34-22h12l-18 22z"/><circle cx="98" cy="80" r="2.2" fill="#1b2740"/><circle cx="168" cy="80" r="2.2" fill="#1b2740"/><path fill="#6f93cc" d="M262 66l16-14h7l-8 18z"/></svg>`,
+    fighter: `<svg viewBox="0 0 320 120" aria-hidden="true"><ellipse cx="164" cy="90" rx="108" ry="6" fill="rgba(0,0,0,.28)"/><path fill="#d5e4fb" d="M36 76c18-8 40-14 70-16l28-22h18l-6 20 78 4c16 1 30 6 40 12-8 6-22 10-40 11H78c-22 0-38-4-42-9z"/><path fill="#8fb0e0" d="M118 60 78 34h20l42 26z"/><path fill="#b7d0f2" d="M176 62l48-24h16l-28 26z"/><path fill="#6f93cc" d="M268 58l28-20h10l-16 28z"/><circle cx="92" cy="74" r="2.2" fill="#1b2740"/></svg>`,
+    military: `<svg viewBox="0 0 320 120" aria-hidden="true"><ellipse cx="168" cy="88" rx="120" ry="7" fill="rgba(0,0,0,.28)"/><path fill="#d7e6ff" d="M26 70c10-3 24-6 44-7l16-16h20l8 16h92c16 1 32 6 44 14 4 3 3 8-2 10H40c-10 0-16-8-14-17z"/><path fill="#9ec0ee" d="M120 63 84 26h24l40 37z"/><path fill="#c5daf8" d="M176 63l54-28h18l-30 28z"/><path fill="#7ea4dc" d="M80 70h18v16H80zM220 70h18v16h-18z"/><circle cx="88" cy="78" r="3" fill="#1b2740"/><circle cx="206" cy="78" r="3" fill="#1b2740"/><path fill="#6f93cc" d="M296 62l16-14h8l-10 20z"/></svg>`,
+    helicopter: `<svg viewBox="0 0 320 120" aria-hidden="true"><ellipse cx="160" cy="92" rx="90" ry="6" fill="rgba(0,0,0,.28)"/><path fill="#c5daf8" d="M46 48h168v6H46z"/><path fill="#d7e6ff" d="M78 62h92c16 0 28 8 34 18H92c-12 0-18-8-14-18z"/><path fill="#9bbbe8" d="M198 70h46l18 8H214z"/><path fill="#8fb0e0" d="M250 62h8v22h-8z"/><path fill="#b7d0f2" d="M118 80h18v14h-8l-4-8h-6zM156 80h18v14h-8l-4-8h-6z"/><circle cx="112" cy="72" r="3" fill="#1b2740"/></svg>`,
   };
 
   function silhouette(kind) {
-    const path = SILHOUETTE[kind] || SILHOUETTE.narrowbody;
-    return `<svg viewBox="0 0 160 64" aria-hidden="true"><path d="${path}" fill="currentColor"/></svg>`;
+    return SILHOUETTE[kind] || SILHOUETTE.narrowbody;
+  }
+
+  function aircraftPhotoUrl(flight) {
+    if (!flight) return "";
+    const params = new URLSearchParams();
+    if (flight.hex) params.set("hex", flight.hex);
+    if (flight.registration) params.set("reg", flight.registration);
+    if (flight.type) params.set("type", flight.type);
+    if (flight.military) params.set("mil", "1");
+    return "/media/aircraft?" + params.toString();
+  }
+
+  function aircraftPhotoMetaUrl(flight) {
+    if (!flight) return "";
+    const params = new URLSearchParams();
+    if (flight.hex) params.set("hex", flight.hex);
+    if (flight.registration) params.set("reg", flight.registration);
+    if (flight.type) params.set("type", flight.type);
+    if (flight.military) params.set("mil", "1");
+    return "/api/radar/photo-meta?" + params.toString();
+  }
+
+  function aircraftShot(flight, compact, caption) {
+    const kind = (flight && flight.category) || "narrowbody";
+    const src = aircraftPhotoUrl(flight);
+    const label = [flight && (flight.callsign || flight.hex), flight && flight.type].filter(Boolean).join(" ");
+    return `<div class="shot${compact ? " compact" : ""}" data-home="${compact ? "radar-map-photo" : "radar-photo"}" data-kind="${esc(kind)}">
+      <img src="${esc(src)}" alt="${esc(label || "Aircraft")}" data-photo="1">
+      <div class="art" hidden>${silhouette(kind)}</div>
+      <div class="shade"></div>
+      ${caption ? `<div class="caption" data-home="radar-airline">${esc(caption)}</div>` : ""}
+      <div class="credit" data-home="${compact ? "radar-map-credit" : "radar-credit"}"></div>
+      ${compact ? "" : '<div class="taphint">Tap for live map</div>'}
+    </div>`;
+  }
+
+  function showAircraftFallback(shot) {
+    if (!shot) return;
+    const img = shot.querySelector("img");
+    const art = shot.querySelector(".art");
+    if (img) img.hidden = true;
+    if (art) art.hidden = false;
+    shot.classList.add("fallback");
+  }
+
+  function armAircraftShot(shot, flight) {
+    if (!shot || !flight) return;
+    const img = shot.querySelector("img");
+    const credit = shot.querySelector(".credit");
+    if (img) {
+      img.addEventListener("error", () => showAircraftFallback(shot));
+      if (img.complete && img.naturalWidth === 0) showAircraftFallback(shot);
+    }
+    api(aircraftPhotoMetaUrl(flight)).then((meta) => {
+      if (!credit) return;
+      credit.textContent = (meta && meta.credit) || "";
+      if (meta && meta.source === "svg") showAircraftFallback(shot);
+    }).catch(() => {});
+  }
+
+  function armRadarPhotos() {
+    const flight = featuredFlight();
+    armAircraftShot(document.querySelector('[data-home="radar-photo"]'), flight);
   }
 
   function featuredFlight() {
@@ -765,21 +827,21 @@
     const dest = route.destination || (flight.military ? "—" : "—");
     return `<section class="glass radar" data-act="radar-open" data-home="radar-card">
       <div class="ch">Flight Radar <span class="src" data-home="radar-near">${esc(nearby)} nearby</span></div>
-      <div class="flap">
-        <div><div class="ap" data-home="radar-from">${esc(origin)}</div><div class="city" data-home="radar-from-city">${esc(route.originCity || "")}</div></div>
-        <div class="arrow">→</div>
-        <div><div class="ap" data-home="radar-to">${esc(dest)}</div><div class="city" data-home="radar-to-city">${esc(route.destinationCity || "")}</div></div>
+      <div class="idrow">
+        <div class="flap">
+          <div><div class="ap" data-home="radar-from">${esc(origin)}</div><div class="city" data-home="radar-from-city">${esc(route.originCity || "")}</div></div>
+          <div class="arrow">→</div>
+          <div><div class="ap" data-home="radar-to">${esc(dest)}</div><div class="city" data-home="radar-to-city">${esc(route.destinationCity || "")}</div></div>
+        </div>
+        <div class="who"><span class="badge" data-home="radar-call">${esc(flight.callsign || flight.hex || "")}</span>${flight.military ? '<span class="badge mil">MIL</span>' : ""}<span class="badge" data-home="radar-type">${esc(flight.type || "")}</span></div>
       </div>
-      <div class="who"><span class="badge" data-home="radar-call">${esc(flight.callsign || flight.hex || "")}</span>${flight.military ? '<span class="badge mil">MIL</span>' : ""}<span class="badge" data-home="radar-type">${esc(flight.type || "")}</span></div>
-      <div class="subline" data-home="radar-airline">${esc(route.airlineName || route.airline || (flight.military ? "Military" : "Aircraft"))}${flight.registration ? " · " + esc(flight.registration) : ""}</div>
-      <div class="sil" data-home="radar-sil">${silhouette(flight.category)}</div>
+      ${aircraftShot(flight, false, (route.airlineName || route.airline || (flight.military ? "Military" : "Aircraft")) + (flight.registration ? " · " + flight.registration : ""))}
       <div class="telem">
         <div><div class="k">ALT · <span data-home="radar-phase">${esc(flight.phase || "")}</span></div><div class="v" data-home="radar-alt">${flight.altitudeFt == null ? "—" : flight.altitudeFt.toLocaleString("en-GB") + " FT"}</div></div>
         <div><div class="k">SPD</div><div class="v" data-home="radar-spd">${flight.speedMph == null ? "—" : flight.speedMph + " MPH"}</div></div>
         <div><div class="k">DIST</div><div class="v" data-home="radar-dist">${flight.distanceMi == null ? "—" : nice(flight.distanceMi) + " MI"}</div></div>
         <div><div class="k">HDG</div><div class="v" data-home="radar-hdg">${flight.heading == null ? "—" : flight.heading + "°"}</div></div>
       </div>
-      <div class="hint">Tap for live map</div>
     </section>`;
   }
 
@@ -790,7 +852,10 @@
     const wrap = document.createElement("div");
     wrap.innerHTML = html;
     const next = wrap.firstElementChild;
-    if (next && card.outerHTML !== next.outerHTML) card.replaceWith(next);
+    if (next && card.outerHTML !== next.outerHTML) {
+      card.replaceWith(next);
+      armRadarPhotos();
+    }
   }
 
   function graphTitle(metric) {
@@ -876,7 +941,7 @@
     modal.hidden = false;
     modal.innerHTML = `<section class="glass sheet"><div class="head"><h2>Live radar · Cropton</h2><button class="close" type="button" data-act="radar-close">Close</button></div>
       <div class="graphwrap"><canvas id="radar-canvas" width="1600" height="860"></canvas></div>
-      <div class="radarinfo" id="radarinfo">Tap an aircraft for details. Military traffic is shown in amber.</div></section>`;
+      <div class="radarinfo" id="radarinfo"><div class="radarcopy">Tap an aircraft for details. Military traffic is shown in amber.</div></div></section>`;
     paintRadarMap();
     const canvas = document.getElementById("radar-canvas");
     if (canvas) canvas.addEventListener("pointerdown", onRadarTap);
@@ -943,7 +1008,7 @@
     const y = (event.clientY - rect.top) * (canvas.height / rect.height);
     const aircraft = (state.radar && state.radar.aircraft) || [];
     let best = null;
-    let bestD = 28;
+    let bestD = 42;
     aircraft.forEach((item) => {
       const d = Math.hypot((item._x || 0) - x, (item._y || 0) - y);
       if (d < bestD) { bestD = d; best = item; }
@@ -951,10 +1016,12 @@
     const info = document.getElementById("radarinfo");
     if (!info) return;
     if (!best) {
-      info.textContent = "Tap an aircraft for details. Military traffic is shown in amber.";
+      info.innerHTML = `<div class="radarcopy">Tap an aircraft for details. Military traffic is shown in amber.</div>`;
       return;
     }
-    info.textContent = [best.military ? "MIL" : "", best.callsign, best.type, best.registration, best.altitudeFt != null ? best.altitudeFt + " ft" : "", best.speedMph != null ? best.speedMph + " mph" : "", best.distanceMi != null ? best.distanceMi + " mi " + (best.bearingLabel || "") : ""].filter(Boolean).join(" · ");
+    const line = [best.military ? "MIL" : "", best.callsign, best.type, best.registration, best.altitudeFt != null ? best.altitudeFt + " ft" : "", best.speedMph != null ? best.speedMph + " mph" : "", best.distanceMi != null ? best.distanceMi + " mi " + (best.bearingLabel || "") : ""].filter(Boolean).join(" · ");
+    info.innerHTML = `${aircraftShot(best, true)}<div class="radarcopy">${esc(line)}</div>`;
+    armAircraftShot(info.querySelector('[data-home="radar-map-photo"]'), best);
   }
 
   function spotifyHomeCard(spot) {
@@ -1038,6 +1105,7 @@
     if (cond) cond.dataset.sig = (w.icon || "") + "|" + (w.condition || "");
     const rose = document.querySelector('[data-home="compass"]');
     if (rose) rose.dataset.deg = String(w.windDeg || 0);
+    armRadarPhotos();
   }
 
   function setText(key, text) {

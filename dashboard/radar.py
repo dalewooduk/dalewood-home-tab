@@ -410,3 +410,9 @@ def clear_cache() -> None:
         _cache["payload"] = None
         _cache["key"] = ""
         _routes.clear()
+    try:
+        from . import aircraft_photos
+
+        aircraft_photos.clear_cache()
+    except Exception:
+        pass
