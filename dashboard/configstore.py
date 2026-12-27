@@ -75,7 +75,12 @@ def default_config() -> dict:
         "display": {
             "brightness": 80,
             "screensaverMinutes": 2,
-            "screenOffMinutes": 10,
+            "slideSeconds": 180,
+            "screenOffMinutes": 30,
+            "screenOffDayMinutes": 30,
+            "screenOffNightMinutes": 5,
+            "dayTimeoutFrom": "10:00",
+            "dayTimeoutUntil": "21:00",
             "cursorHideSeconds": 4,
             "screenOffEnabled": False,
             "screenOffFrom": "22:00",
@@ -84,6 +89,89 @@ def default_config() -> dict:
             "keepAwake": {"cameras": True, "eufy": True},
         },
     }
+
+
+# Historical hardcoded slideshow speeds. After an update these become 3 minutes.
+OLD_FAST_SLIDE_SECONDS = {20, 50}
+
+
+def _as_int(value, fallback: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def migrate_config(data: dict, raw: dict | None = None) -> tuple[dict, bool]:
+    """Fill new display fields and lift old fast slideshow defaults.
+
+    Saved keys, camera passwords, and any timeout the user already changed
+    stay as they are. Missing values, and the old 20 s / 50 s photo speeds
+    from before this setting existed, become the new defaults.
+    """
+    changed = False
+    display = data.setdefault("display", {})
+    if not isinstance(display, dict):
+        data["display"] = default_config()["display"]
+        return data, True
+    raw_display = {}
+    if isinstance(raw, dict) and isinstance(raw.get("display"), dict):
+        raw_display = raw["display"]
+
+    if raw is not None and "slideSeconds" not in raw_display:
+        display["slideSeconds"] = 180
+        changed = True
+    else:
+        seconds = _as_int(display.get("slideSeconds"), 180)
+        if raw is not None and seconds in OLD_FAST_SLIDE_SECONDS:
+            display["slideSeconds"] = 180
+            changed = True
+        else:
+            clamped = max(15, min(seconds, 900))
+            if clamped != display.get("slideSeconds"):
+                display["slideSeconds"] = clamped
+                changed = True
+
+    missing_day = raw is not None and "screenOffDayMinutes" not in raw_display
+    missing_night = raw is not None and "screenOffNightMinutes" not in raw_display
+    if missing_day or missing_night or display.get("screenOffDayMinutes") in (None, "") or display.get("screenOffNightMinutes") in (None, ""):
+        if missing_day or missing_night:
+            if "screenOffMinutes" not in raw_display:
+                display["screenOffDayMinutes"] = 30
+                display["screenOffNightMinutes"] = 5
+            else:
+                old_n = _as_int(raw_display.get("screenOffMinutes"), 10)
+                if old_n == 0:
+                    display["screenOffDayMinutes"] = 0
+                    display["screenOffNightMinutes"] = 0
+                elif old_n != 10:
+                    display["screenOffDayMinutes"] = max(0, old_n)
+                    display["screenOffNightMinutes"] = max(0, old_n)
+                else:
+                    display["screenOffDayMinutes"] = 30
+                    display["screenOffNightMinutes"] = 5
+            changed = True
+        else:
+            display["screenOffDayMinutes"] = max(0, _as_int(display.get("screenOffDayMinutes"), 30))
+            display["screenOffNightMinutes"] = max(0, _as_int(display.get("screenOffNightMinutes"), 5))
+    else:
+        day_n = max(0, _as_int(display.get("screenOffDayMinutes"), 30))
+        night_n = max(0, _as_int(display.get("screenOffNightMinutes"), 5))
+        if day_n != display.get("screenOffDayMinutes") or night_n != display.get("screenOffNightMinutes"):
+            changed = True
+        display["screenOffDayMinutes"] = day_n
+        display["screenOffNightMinutes"] = night_n
+
+    if display.get("dayTimeoutFrom") in (None, "") or (raw is not None and "dayTimeoutFrom" not in raw_display):
+        if display.get("dayTimeoutFrom") != "10:00":
+            changed = True
+        display["dayTimeoutFrom"] = display.get("dayTimeoutFrom") or "10:00"
+    if display.get("dayTimeoutUntil") in (None, "") or (raw is not None and "dayTimeoutUntil" not in raw_display):
+        if display.get("dayTimeoutUntil") != "21:00":
+            changed = True
+        display["dayTimeoutUntil"] = display.get("dayTimeoutUntil") or "21:00"
+    display["screenOffMinutes"] = _as_int(display.get("screenOffDayMinutes"), 30)
+    return data, changed
 
 
 def _merge(base: dict, incoming: dict) -> dict:
@@ -111,7 +199,11 @@ class Store:
                 except (OSError, json.JSONDecodeError) as exc:
                     raise RuntimeError(f"Could not read settings from {self.path}: {exc}") from exc
                 if isinstance(raw, dict):
-                    self._data = _merge(default_config(), raw)
+                    merged = _merge(default_config(), raw)
+                    migrated, changed = migrate_config(merged, raw)
+                    self._data = migrated
+                    if changed:
+                        self._write(self._data)
             return deepcopy(self._data)
 
     def snapshot(self) -> dict:
@@ -123,6 +215,13 @@ class Store:
             raise ValueError("Settings must be a JSON object.")
         with self._lock:
             merged = _merge(self._data, incoming)
+            incoming_display = incoming.get("display") if isinstance(incoming.get("display"), dict) else {}
+            if incoming_display and "screenOffMinutes" in incoming_display and "screenOffDayMinutes" not in incoming_display and "screenOffNightMinutes" not in incoming_display:
+                only = max(0, _as_int(incoming_display.get("screenOffMinutes"), 10))
+                merged.setdefault("display", {})
+                merged["display"]["screenOffDayMinutes"] = only
+                merged["display"]["screenOffNightMinutes"] = only
+            merged, _changed = migrate_config(merged)
             # A blank secret means "leave what is already saved", so an update
             # or a half-filled form cannot wipe a key that was typed once.
             for group, key in (

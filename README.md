@@ -108,7 +108,7 @@ If the sound should come out of a Bluetooth speaker, open **Settings**, then **B
 
 ## Photos for the slideshow
 
-When nobody has touched the screen for a few minutes (you choose how many, in Settings), the Pi shows your photos with the clock and the weather. Touch the screen, click, or move the mouse, and you are back at home.
+When nobody has touched the screen for a few minutes (you choose how many, in Settings), the Pi shows your photos with the clock and the weather. Each photo stays for 3 minutes, then the next one fades in. You can change that in Settings. Touch the screen, click, or move the mouse, and you are back at home.
 
 Easiest way, with Google Drive:
 
@@ -141,7 +141,7 @@ In **Settings**, type the password for each camera (the same one you use on the 
 
 On the camera’s own web page, turn on **Hikvision-CGI / ISAPI** and **RTSP**, and set the picture to **H.264** if a camera stays black.
 
-The home screen shows a still picture from each of the three cameras, stacked as three equal landscape pictures and refreshed every 30 seconds while Home is open, and again when you come back if a picture is older than about 25 seconds. Under the weather, Flight Radar shows the nearest aircraft, and a military aircraft always comes first. The card shows a photo of that aircraft when one can be found, or a drawing of the type if the Pi is offline. Tap that card for a live radar map around Cropton. The stills are sharper than a tiny thumbnail, and they stay still pictures so this 1 GB Pi does not have to run three live streams on Home. Each still says what time it was taken. Tap a picture to open that camera live. Live view starts on **HD**, the camera’s sharper main stream. Tap **Light** when you want the smaller stream. Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. In full screen, **+** and **−** zoom, and the arrows sit on the picture. **Day**, **Night** and **Auto** tell that camera how to handle darkness. The one that is lit is the mode the camera is in now. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
+The home screen shows a still picture from each of the three cameras, stacked as three equal landscape pictures and refreshed every 30 seconds while Home is open, and again when you come back if a picture is older than about 25 seconds. Under the weather, Flight Radar shows the nearest aircraft, and a military aircraft always comes first. The card shows a photo of that aircraft when one can be found, or a drawing of the type if the Pi is offline. Tap that card for a live radar map around Cropton, with a dark map of the towns, roads and coast behind the range rings. You can switch between 25, 50 and 100 miles, zoom in or out, and tap an aircraft for its details and photo. If the map tiles cannot be reached, the radar still shows the range rings. The stills are sharper than a tiny thumbnail, and they stay still pictures so this 1 GB Pi does not have to run three live streams on Home. Each still says what time it was taken. Tap a picture to open that camera live. Live view starts on **HD**, the camera’s sharper main stream. Tap **Light** when you want the smaller stream. Hold an arrow to move a dome. Let go and it stops. The arrow keys on a keyboard do the same. In full screen, **+** and **−** zoom, and the arrows sit on the picture. **Day**, **Night** and **Auto** tell that camera how to handle darkness. The one that is lit is the mode the camera is in now. **Gate**, **Track**, **Pens** and **Lane** are presets 1 to 4. You can save those positions on the camera.
 
 The camera page is the same program that already ran the Hikvision domes. It starts with the dashboard. The small video helper it needs is downloaded the first time, from the internet, into this Pi. It is not stored in the public project.
 
@@ -163,7 +163,7 @@ The latest-bird card asks Birdy for today’s detections (`/api/detections/today
 
 ## Screen, Wi-Fi and updates
 
-**Settings** has the brightness and two idle times. After 2 minutes with nobody touching the screen, the photo slideshow starts. After 10 minutes, the display switches fully off. Type 0 in either box to leave that step off. Both can be changed, including to never. A touch, a key, or moving the mouse wakes the screen and returns to the same page. The touch that wakes it does not press whatever is underneath. Cameras and Eufy stay on and never start the slideshow or switch the screen off, unless you untick them under Settings → Screen. While the screen is off, the Pi stops asking the cameras, Spotify and Birdy for updates, and starts again as soon as the screen wakes. There is also an optional time to turn the screen off overnight (for example 22:00 until 06:30). Touching the screen in the night turns it back on until morning.
+**Settings** has the brightness and the idle times. After 2 minutes with nobody touching the screen, the photo slideshow starts. From 10:00 until 21:00 the display switches fully off after 30 minutes. From 21:00 until 10:00 it switches off after 5 minutes. Type 0 in a box to leave that step off. Each of these can be changed, including to never. If the screen is already sitting idle when 21:00 arrives, the 5-minute night wait starts straight away. A touch, a key, or moving the mouse wakes the screen and returns to the same page. The touch that wakes it does not press whatever is underneath. Cameras and Eufy stay on and never start the slideshow or switch the screen off, unless you untick them under Settings → Screen. While the screen is off, the Pi stops asking the cameras, Spotify and Birdy for updates, and starts again as soon as the screen wakes. There is also an optional time to turn the screen off overnight (for example 22:00 until 06:30). Touching the screen in the night turns it back on until morning.
 
 The Wi-Fi name and IP address are shown there. You can join a different network from the same page.
 
@@ -265,6 +265,7 @@ The typeface is Inter, under the SIL Open Font Licence.
 ![Spotify](docs/screenshots/spotify.png)
 ![Eufy, with the menu over the page](docs/screenshots/eufy-menu.png)
 ![BirdNET](docs/screenshots/birds.png)
+![Flight Radar map](docs/screenshots/radar-map.png)
 ![Settings](docs/screenshots/settings.png)
 ![First-time setup](docs/screenshots/setup.png)
 ![Bluetooth speaker](docs/screenshots/bluetooth.png)
