@@ -23,7 +23,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, aircraft_photos, birds, demo, discover, hostops, images, photos, radar, spotify_api, versioncheck, weather
+from . import __version__, aircraft_photos, birds, demo, discover, hostops, images, maptiles, photos, radar, spotify_api, versioncheck, weather
 from .configstore import Store, config_path_from_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,6 +115,7 @@ def main() -> None:
     _store = Store(path)
     _history_path = path.parent / "weather-history.json"
     _photo_cache = path.parent / "photos"
+    maptiles.set_cache_dir(path.parent / "map-tiles")
     port = int(os.environ.get("DALEWOOD_PORT", "8090"))
     try:
         threading.stack_size(1024 * 1024)
@@ -184,6 +185,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/media/aircraft":
                 self._aircraft_photo(query)
+                return
+            if path == "/media/map-tile":
+                self._map_tile(query)
                 return
             if path.startswith("/api/cameras/preview/"):
                 self._camera_preview(urllib.parse.unquote(path[len("/api/cameras/preview/") :].split("?")[0]), query)
@@ -311,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         cfg = _store.snapshot()
         base = "http://127.0.0.1:8090"
         display = cfg.get("display") or {}
-        idle = idle_settings(display)
+        idle = idle_settings(display, _local_now(cfg))
         self._send(
             200,
             {
@@ -328,6 +332,8 @@ class Handler(BaseHTTPRequestHandler):
                 "birdUrl": cfg.get("birdnet", {}).get("url") or "",
                 "screensaverMinutes": idle["screensaverMinutes"],
                 "screenOffMinutes": idle["screenOffMinutes"],
+                "screenOffDayMinutes": idle["screenOffDayMinutes"],
+                "screenOffNightMinutes": idle["screenOffNightMinutes"],
                 "keepAwake": idle["keepAwake"],
                 "cursorHideSeconds": int(display.get("cursorHideSeconds") or 4),
             },
@@ -380,7 +386,14 @@ class Handler(BaseHTTPRequestHandler):
         if self._demo(query):
             self._send(200, demo.radar())
             return
-        self._send(200, radar.snapshot(lat, lon))
+        radius_nm = radar.RADIUS_NM
+        raw_range = (query.get("range") or [""])[0]
+        if raw_range:
+            try:
+                radius_nm = radar.miles_to_nm(maptiles.clamp_range(float(raw_range)))
+            except (TypeError, ValueError):
+                radius_nm = radar.RADIUS_NM
+        self._send(200, radar.snapshot(lat, lon, radius_nm=radius_nm))
 
     def _radar_photo_args(self, query: dict) -> tuple[str, str, str, bool]:
         hex_id = (query.get("hex") or [""])[0]
@@ -413,6 +426,28 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "image/jpeg")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "private, max-age=180")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _map_tile(self, query: dict) -> None:
+        try:
+            z = int((query.get("z") or ["0"])[0])
+            x = int((query.get("x") or ["-1"])[0])
+            y = int((query.get("y") or ["-1"])[0])
+        except (TypeError, ValueError):
+            self._send(400, {"error": "Bad map tile."})
+            return
+        if not maptiles.valid_tile(z, x, y):
+            self._send(400, {"error": "Bad map tile."})
+            return
+        data = maptiles.fetch_tile(z, x, y)
+        if not data:
+            self._send(503, {"error": "Map tiles are offline.", "fallback": True})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=86400")
         self.end_headers()
         self.wfile.write(data)
 
@@ -1311,6 +1346,16 @@ def _minutes(text: str) -> int | None:
     return int(hour) * 60 + int(minute)
 
 
+def _local_now(cfg: dict | None = None) -> datetime:
+    zone_name = str((cfg or {}).get("timezone") or "Europe/London")
+    try:
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo(zone_name))
+    except Exception:
+        return datetime.now()
+
+
 def _in_off_window(now: datetime, start: str, end: str) -> bool:
     begin = _minutes(start)
     finish = _minutes(end)
@@ -1328,7 +1373,51 @@ def _features(cfg: dict | None) -> dict:
     return {"spotify": bool(raw.get("spotify")), "eufy": bool(raw.get("eufy"))}
 
 
-def idle_settings(display: dict | None) -> dict:
+def _clock_minutes(text: str, fallback: str) -> int:
+    parsed = _minutes(text) if text else None
+    if parsed is None:
+        parsed = _minutes(fallback)
+    return int(parsed or 0)
+
+
+def is_day_timeout_window(hour: int, minute: int = 0, start: str = "10:00", end: str = "21:00") -> bool:
+    """Daytime is start inclusive and end exclusive, in local clock minutes."""
+    current = int(hour) * 60 + int(minute)
+    begin = _clock_minutes(start, "10:00")
+    finish = _clock_minutes(end, "21:00")
+    if begin == finish:
+        return True
+    if begin < finish:
+        return begin <= current < finish
+    return current >= begin or current < finish
+
+
+def screen_off_minutes_at(display: dict | None, hour: int, minute: int = 0) -> int:
+    """Daytime 10:00–21:00 uses the day wait. Night uses the night wait. Zero means never."""
+    display = display or {}
+
+    def num(key: str, default: int) -> int:
+        if key not in display or display.get(key) in (None, ""):
+            return default
+        try:
+            return max(0, int(display.get(key)))
+        except (TypeError, ValueError):
+            return default
+
+    day = num("screenOffDayMinutes", 30)
+    night = num("screenOffNightMinutes", 5)
+    if "screenOffDayMinutes" not in display and "screenOffNightMinutes" not in display:
+        if "screenOffMinutes" in display:
+            only = num("screenOffMinutes", 10)
+            day = night = only
+        else:
+            day, night = 30, 5
+    start = str(display.get("dayTimeoutFrom") or "10:00")
+    end = str(display.get("dayTimeoutUntil") or "21:00")
+    return day if is_day_timeout_window(hour, minute, start, end) else night
+
+
+def idle_settings(display: dict | None, now: datetime | None = None) -> dict:
     """Screensaver and screen-off waits. Zero means never. A missing value uses the default."""
     display = display or {}
 
@@ -1345,9 +1434,34 @@ def idle_settings(display: dict | None) -> dict:
     if isinstance(incoming, dict):
         for key, value in incoming.items():
             keep[str(key)] = bool(value)
+    when = now or datetime.now()
+    day = num("screenOffDayMinutes", 30)
+    night = num("screenOffNightMinutes", 5)
+    if "screenOffDayMinutes" not in display and "screenOffNightMinutes" not in display:
+        if "screenOffMinutes" in display:
+            only = num("screenOffMinutes", 10)
+            day = night = only
+        else:
+            day, night = 30, 5
+    current = screen_off_minutes_at(
+        {
+            "screenOffDayMinutes": day,
+            "screenOffNightMinutes": night,
+            "dayTimeoutFrom": display.get("dayTimeoutFrom") or "10:00",
+            "dayTimeoutUntil": display.get("dayTimeoutUntil") or "21:00",
+        },
+        when.hour,
+        when.minute,
+    )
+    slide = num("slideSeconds", 180)
+    if slide <= 0:
+        slide = 180
     return {
         "screensaverMinutes": num("screensaverMinutes", 2),
-        "screenOffMinutes": num("screenOffMinutes", 10),
+        "screenOffMinutes": current,
+        "screenOffDayMinutes": day,
+        "screenOffNightMinutes": night,
+        "slideSeconds": slide,
         "keepAwake": keep,
     }
 

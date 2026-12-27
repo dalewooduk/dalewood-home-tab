@@ -60,6 +60,9 @@
     graphMetric: "",
     radarOpen: false,
     radarPick: "",
+    radarRange: 50,
+    radarZoom: 0,
+    radarMapOffline: false,
     birdyFrame: false,
     spotify: null,
     photos: [],
@@ -156,8 +159,15 @@
   const BIRD_MS = 50000;
   const REFRESH_MS = 60000;
   const RADAR_MS = 20000;
-  const SAVER_MS = 50000;
+  const SAVER_MS = 180000;
+  const TILE_SIZE = 256;
+  const MAP_MIN_ZOOM = 7;
+  const MAP_MAX_ZOOM = 12;
   let previewTimers = [];
+  let slideTimer = 0;
+  let idleSince = Date.now();
+  let timeoutPeriod = "";
+  const radarTileImages = {};
 
   function fit() {
     // zoom, not transform: a scaled stage blocks touch scrolling in Chromium.
@@ -188,6 +198,60 @@
     if (value === undefined || value === null || value === "") return fallback;
     const number = Number(value);
     return Number.isFinite(number) ? Math.max(0, number) : fallback;
+  }
+
+  function localClock() {
+    const zone = (state.config && state.config.timezone) || "Europe/London";
+    const parts = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }).formatToParts(new Date());
+    const hour = Number((parts.find((part) => part.type === "hour") || {}).value || 0);
+    const minute = Number((parts.find((part) => part.type === "minute") || {}).value || 0);
+    return { hour, minute };
+  }
+
+  function clockMinutes(text, fallback) {
+    const raw = String(text || fallback || "00:00");
+    const bits = raw.split(":");
+    const hour = Number(bits[0]);
+    const minute = Number(bits[1] || 0);
+    if (!Number.isFinite(hour) || !Number.isFinite(minute)) return 0;
+    return hour * 60 + minute;
+  }
+
+  function isDayTimeoutWindow(hour, minute) {
+    const display = (state.config && state.config.display) || {};
+    const current = Number(hour) * 60 + Number(minute || 0);
+    const begin = clockMinutes(display.dayTimeoutFrom, "10:00");
+    const finish = clockMinutes(display.dayTimeoutUntil, "21:00");
+    if (begin === finish) return true;
+    if (begin < finish) return current >= begin && current < finish;
+    return current >= begin || current < finish;
+  }
+
+  function currentTimeoutPeriod() {
+    const clock = localClock();
+    return isDayTimeoutWindow(clock.hour, clock.minute) ? "day" : "night";
+  }
+
+  function currentScreenOffMinutes() {
+    const display = (state.config && state.config.display) || {};
+    if (display.screenOffDayMinutes == null && display.screenOffNightMinutes == null) {
+      return minutesOf(display.screenOffMinutes, 10);
+    }
+    const day = minutesOf(display.screenOffDayMinutes, 30);
+    const night = minutesOf(display.screenOffNightMinutes, 5);
+    return currentTimeoutPeriod() === "day" ? day : night;
+  }
+
+  function slideSeconds() {
+    const display = (state.config && state.config.display) || {};
+    const value = Number(display.slideSeconds);
+    if (!Number.isFinite(value) || value <= 0) return 180;
+    return Math.max(15, Math.min(900, value));
+  }
+
+  function slideMs() {
+    if (state.msPerSlide) return state.msPerSlide;
+    return slideSeconds() * 1000;
   }
 
   function keepsScreenOn(route) {
@@ -253,7 +317,7 @@
         patchHome();
         if (!state.previewAt || Date.now() - state.previewAt >= PREVIEW_STALE_MS) refreshHomeStills();
       }
-      if (state.route === "screensaver") renderSaver();
+      if (state.route === "screensaver") patchSaver();
     }).catch(() => {});
   }
 
@@ -267,6 +331,7 @@
     blankSyncTimer = 0;
     clearTimeout(saverTimer);
     clearTimeout(offTimer);
+    stopSlide();
     const external = state.externalReturn;
     state.externalReturn = "";
     if (!state.demo) fetch("/api/system/wake", { method: "POST" }).catch(() => {});
@@ -287,6 +352,7 @@
   function armIdle(fromActivity) {
     clearTimeout(saverTimer);
     saverTimer = 0;
+    if (fromActivity) idleSince = Date.now();
     if (fromActivity || state.screenOff || keepsScreenOn(state.route) || state.route === "setup") {
       clearTimeout(offTimer);
       offTimer = 0;
@@ -295,10 +361,22 @@
     if (keepsScreenOn(state.route) || state.route === "setup") return;
     const display = (state.config && state.config.display) || {};
     const saverMin = minutesOf(display.screensaverMinutes, 2);
-    const offMin = minutesOf(display.screenOffMinutes, 10);
+    const offMin = currentScreenOffMinutes();
     const scale = state.msPerMinute || 60000;
+    timeoutPeriod = currentTimeoutPeriod();
     if (state.route !== "screensaver" && saverMin > 0) saverTimer = setTimeout(showSaver, saverMin * scale);
-    if (offMin > 0 && !offTimer) offTimer = setTimeout(blankScreen, offMin * scale);
+    if (offMin > 0) {
+      const elapsed = Date.now() - idleSince;
+      const wait = Math.max(0, offMin * scale - elapsed);
+      clearTimeout(offTimer);
+      offTimer = setTimeout(blankScreen, wait);
+    }
+  }
+
+  function watchTimeoutPeriod() {
+    if (state.screenOff || keepsScreenOn(state.route) || state.route === "setup") return;
+    const period = currentTimeoutPeriod();
+    if (period !== timeoutPeriod) armIdle(false);
   }
 
   function noteActivity(event) {
@@ -935,31 +1013,146 @@
     state.graphMetric = "";
   }
 
+  function radarHomeLatLon() {
+    const cfg = state.config || {};
+    const lat = Number(cfg.latitude);
+    const lon = Number(cfg.longitude);
+    return {
+      lat: Number.isFinite(lat) ? lat : ((state.radar && state.radar.lat) || 54.294),
+      lon: Number.isFinite(lon) ? lon : ((state.radar && state.radar.lon) || -0.840),
+    };
+  }
+
+  function lonlatToWorld(lon, lat, zoom) {
+    const clamped = Math.max(-85.05112878, Math.min(85.05112878, Number(lat)));
+    const scale = TILE_SIZE * (2 ** zoom);
+    const x = (Number(lon) + 180) / 360 * scale;
+    const sinLat = Math.sin(clamped * Math.PI / 180);
+    const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+    return { x, y };
+  }
+
+  function milesPerPixel(lat, zoom) {
+    const metres = 156543.03392 * Math.cos(Number(lat) * Math.PI / 180) / (2 ** zoom);
+    return metres / 1609.344;
+  }
+
+  function zoomForRange(lat, rangeMi, width, height) {
+    const radiusPx = Math.max(80, Math.min(width, height) * 0.42);
+    const wanted = Math.max(1, Number(rangeMi) || 50) / radiusPx;
+    for (let zoom = MAP_MAX_ZOOM; zoom >= MAP_MIN_ZOOM; zoom -= 1) {
+      if (milesPerPixel(lat, zoom) >= wanted) return zoom;
+    }
+    return MAP_MIN_ZOOM;
+  }
+
+  function radarZoomLevel(width, height) {
+    const home = radarHomeLatLon();
+    if (state.radarZoom) return Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, state.radarZoom));
+    return zoomForRange(home.lat, state.radarRange || 50, width, height);
+  }
+
+  function projectRadar(lat, lon, width, height, zoom) {
+    const home = radarHomeLatLon();
+    const origin = lonlatToWorld(home.lon, home.lat, zoom);
+    const point = lonlatToWorld(lon, lat, zoom);
+    return { x: width / 2 + (point.x - origin.x), y: height / 2 + (point.y - origin.y) };
+  }
+
+  function radarTileLayout(width, height, zoom) {
+    const home = radarHomeLatLon();
+    const origin = lonlatToWorld(home.lon, home.lat, zoom);
+    const left = origin.x - width / 2;
+    const top = origin.y - height / 2;
+    const n = 2 ** zoom;
+    const x0 = Math.floor(left / TILE_SIZE);
+    const y0 = Math.floor(top / TILE_SIZE);
+    const x1 = Math.floor((left + width - 1) / TILE_SIZE);
+    const y1 = Math.floor((top + height - 1) / TILE_SIZE);
+    const tiles = [];
+    for (let ty = y0; ty <= y1; ty += 1) {
+      if (ty < 0 || ty >= n) continue;
+      for (let tx = x0; tx <= x1; tx += 1) {
+        tiles.push({
+          z: zoom,
+          x: ((tx % n) + n) % n,
+          y: ty,
+          left: Math.round(tx * TILE_SIZE - left),
+          top: Math.round(ty * TILE_SIZE - top),
+        });
+      }
+    }
+    return tiles;
+  }
+
+  function radarTileKey(tile) {
+    return tile.z + "/" + tile.x + "/" + tile.y;
+  }
+
+  function trimRadarTiles() {
+    const keys = Object.keys(radarTileImages);
+    if (keys.length <= 36) return;
+    keys.slice(0, keys.length - 36).forEach((key) => { delete radarTileImages[key]; });
+  }
+
+  function requestRadarTiles(tiles) {
+    tiles.forEach((tile) => {
+      const key = radarTileKey(tile);
+      if (Object.prototype.hasOwnProperty.call(radarTileImages, key)) return;
+      const img = new Image();
+      radarTileImages[key] = img;
+      img.onload = () => { if (state.radarOpen) paintRadarMap(); };
+      img.onerror = () => {
+        radarTileImages[key] = null;
+        const failed = tiles.filter((item) => radarTileImages[radarTileKey(item)] === null).length;
+        if (failed >= Math.max(1, Math.ceil(tiles.length / 2))) state.radarMapOffline = true;
+        if (state.radarOpen) paintRadarMap();
+      };
+      img.src = "/media/map-tile?z=" + tile.z + "&x=" + tile.x + "&y=" + tile.y;
+    });
+    trimRadarTiles();
+  }
+
+  function radarRangeButtons() {
+    return [25, 50, 100].map((miles) => `<button type="button" data-act="radar-range" data-range="${miles}" class="${Number(state.radarRange) === miles ? "on" : ""}">${miles} mi</button>`).join("");
+  }
+
   function openRadarMap() {
     state.radarOpen = true;
+    state.radarMapOffline = false;
+    if (!state.radarRange) state.radarRange = 50;
     const modal = document.getElementById("radarmap");
     modal.hidden = false;
-    modal.innerHTML = `<section class="glass sheet"><div class="head"><h2>Live radar · Cropton</h2><button class="close" type="button" data-act="radar-close">Close</button></div>
-      <div class="graphwrap"><canvas id="radar-canvas" width="1600" height="860"></canvas></div>
+    const place = (state.config && state.config.placeDetail) || "Cropton";
+    modal.innerHTML = `<section class="glass sheet"><div class="head"><h2>Live radar · ${esc(place)}</h2><button class="close" type="button" data-act="radar-close">Close</button></div>
+      <div class="ranges radar-ranges">${radarRangeButtons()}<button type="button" data-act="radar-zoom" data-dir="in" aria-label="Zoom in">+</button><button type="button" data-act="radar-zoom" data-dir="out" aria-label="Zoom out">−</button></div>
+      <div class="graphwrap radarwrap"><canvas id="radar-canvas" width="1600" height="860"></canvas><div class="mapcredit">© OpenStreetMap</div></div>
       <div class="radarinfo" id="radarinfo"><div class="radarcopy">Tap an aircraft for details. Military traffic is shown in amber.</div></div></section>`;
     paintRadarMap();
     const canvas = document.getElementById("radar-canvas");
     if (canvas) canvas.addEventListener("pointerdown", onRadarTap);
+    refreshRadarAircraft();
   }
 
   function closeRadarMap() {
     state.radarOpen = false;
     state.radarPick = "";
+    Object.keys(radarTileImages).forEach((key) => { delete radarTileImages[key]; });
     const modal = document.getElementById("radarmap");
     if (modal) { modal.hidden = true; modal.innerHTML = ""; }
   }
 
-  function paintRadarMap() {
-    const canvas = document.getElementById("radar-canvas");
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    const w = canvas.width;
-    const h = canvas.height;
+  function refreshRadarAircraft() {
+    const range = state.radarRange || 50;
+    const q = qs();
+    const extra = (q ? "&" : "?") + "range=" + encodeURIComponent(range);
+    api("/api/radar" + q + extra).then((data) => {
+      state.radar = data;
+      if (state.radarOpen) paintRadarMap();
+    }).catch(() => {});
+  }
+
+  function paintRadarFallback(ctx, w, h) {
     ctx.fillStyle = "#081018";
     ctx.fillRect(0, 0, w, h);
     const cx = w / 2;
@@ -974,31 +1167,93 @@
     });
     ctx.fillStyle = "#dbe2ef";
     ctx.font = "22px Inter, sans-serif";
-    ctx.fillText("Cropton", cx + 10, cy - 10);
+    ctx.fillText((state.config && state.config.placeDetail) || "Cropton", cx + 10, cy - 10);
     ctx.fillStyle = "#8fc1ff";
     ctx.beginPath();
     ctx.arc(cx, cy, 6, 0, Math.PI * 2);
     ctx.fill();
     const aircraft = (state.radar && state.radar.aircraft) || [];
-    const lat0 = (state.radar && state.radar.lat) || 54.294;
-    const lon0 = (state.radar && state.radar.lon) || -0.840;
+    const range = Number(state.radarRange || 50);
     aircraft.forEach((item) => {
       const dist = Number(item.distanceMi || 0);
       const bearing = Number(item.bearing || 0) * Math.PI / 180;
-      const r = Math.min(maxR, (dist / 46) * maxR);
+      const r = Math.min(maxR, (dist / range) * maxR);
       const x = cx + Math.sin(bearing) * r;
       const y = cy - Math.cos(bearing) * r;
       item._x = x;
       item._y = y;
-      ctx.fillStyle = item.military ? "#f0b24a" : "#8fc1ff";
-      ctx.beginPath();
-      ctx.arc(x, y, item.military ? 9 : 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#eef2f8";
-      ctx.font = "16px Inter, sans-serif";
-      ctx.fillText((item.military ? "MIL " : "") + (item.callsign || item.hex || ""), x + 12, y + 4);
+      drawAircraftMark(ctx, item, x, y);
     });
-    void lat0; void lon0;
+  }
+
+  function drawAircraftMark(ctx, item, x, y) {
+    ctx.fillStyle = item.military ? "#f0b24a" : "#8fc1ff";
+    ctx.beginPath();
+    ctx.arc(x, y, item.military ? 9 : 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#eef2f8";
+    ctx.font = "16px Inter, sans-serif";
+    ctx.fillText((item.military ? "MIL " : "") + (item.callsign || item.hex || ""), x + 12, y + 4);
+  }
+
+  function paintRadarMap() {
+    const canvas = document.getElementById("radar-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    if (state.radarMapOffline) {
+      paintRadarFallback(ctx, w, h);
+      return;
+    }
+    const zoom = radarZoomLevel(w, h);
+    const tiles = radarTileLayout(w, h, zoom);
+    requestRadarTiles(tiles);
+    ctx.fillStyle = "#081018";
+    ctx.fillRect(0, 0, w, h);
+    let drawn = 0;
+    ctx.filter = "invert(1) hue-rotate(180deg) brightness(0.72) contrast(1.05) saturate(0.55)";
+    tiles.forEach((tile) => {
+      const img = radarTileImages[radarTileKey(tile)];
+      if (img && img.complete && img.naturalWidth) {
+        ctx.drawImage(img, tile.left, tile.top, TILE_SIZE, TILE_SIZE);
+        drawn += 1;
+      }
+    });
+    ctx.filter = "none";
+    if (!drawn && tiles.length && tiles.every((tile) => radarTileImages[radarTileKey(tile)] === null)) {
+      state.radarMapOffline = true;
+      paintRadarFallback(ctx, w, h);
+      return;
+    }
+    const home = radarHomeLatLon();
+    const origin = projectRadar(home.lat, home.lon, w, h, zoom);
+    const ring = (state.radarRange || 50) / Math.max(1e-9, milesPerPixel(home.lat, zoom));
+    ctx.strokeStyle = "rgba(143,193,255,.45)";
+    ctx.lineWidth = 2;
+    [0.33, 0.66, 1].forEach((frac) => {
+      ctx.beginPath();
+      ctx.arc(origin.x, origin.y, ring * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+    ctx.fillStyle = "#f4f7ff";
+    ctx.beginPath();
+    ctx.arc(origin.x, origin.y, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#1b2740";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = "#f4f7ff";
+    ctx.font = "22px Inter, sans-serif";
+    ctx.fillText((state.config && state.config.placeDetail) || "Cropton", origin.x + 12, origin.y - 10);
+    const aircraft = (state.radar && state.radar.aircraft) || [];
+    aircraft.forEach((item) => {
+      if (item.lat == null || item.lon == null) return;
+      const point = projectRadar(item.lat, item.lon, w, h, zoom);
+      item._x = point.x;
+      item._y = point.y;
+      drawAircraftMark(ctx, item, point.x, point.y);
+    });
   }
 
   function onRadarTap(event) {
@@ -1516,6 +1771,7 @@
             ${field("Google Drive folder link", "driveFolder", drive.folder, "text", true)}
             ${field("Google API key, only if the link on its own does not work", "driveKey", drive.apiKey, "text", true)}
             ${field("Folder on this Pi", "localDir", drive.localDir || "")}
+            ${field("Seconds each photo stays on screen", "slideSeconds", slideSeconds(), "number")}
           </div>`)}
         ${card("BirdNET", "BirdNET shows the latest bird and Birdy notifications. Open Birdy from that page if you want the full Birdy dashboard.", `
           <div class="fields">
@@ -1526,11 +1782,12 @@
             ${field("Eufy website", "eufyUrl", (cfg.eufy || {}).url, "text", true)}
             <label class="field wide">Names for the Eufy cameras on the home screen<textarea name="eufyNames">${esc((cfg.eufy || {}).names || "")}</textarea></label>
           </div>`) : ""}
-        ${card("Screen", "The pointer hides itself after a few seconds and comes back when you move the mouse. After nobody has touched the screen, the slideshow starts, and later the display switches off. A touch, a key, or moving the mouse wakes it and brings you back to the same page. The waking touch does not press a button.", `
+        ${card("Screen", "The pointer hides itself after a few seconds and comes back when you move the mouse. After nobody has touched the screen, the slideshow starts, and later the display switches off. From 10:00 to 21:00 the screen waits 30 minutes. From 21:00 to 10:00 it waits 5 minutes. Type 0 to leave that step off. A touch, a key, or moving the mouse wakes it and brings you back to the same page. The waking touch does not press a button.", `
           <div class="fields">
             ${field("Brightness (percent)", "brightness", display.brightness, "number")}
             ${field("Slideshow after this many minutes (0 means never)", "screensaverMinutes", minutesOf(display.screensaverMinutes, 2), "number")}
-            ${field("Screen off after this many minutes (0 means never)", "screenOffMinutes", minutesOf(display.screenOffMinutes, 10), "number")}
+            ${field("Daytime screen off after this many minutes, 10:00 to 21:00 (0 means never)", "screenOffDayMinutes", minutesOf(display.screenOffDayMinutes, 30), "number")}
+            ${field("Night screen off after this many minutes, 21:00 to 10:00 (0 means never)", "screenOffNightMinutes", minutesOf(display.screenOffNightMinutes, 5), "number")}
             ${field("Hide the pointer after this many seconds", "cursorHideSeconds", display.cursorHideSeconds, "number")}
             ${field("Screen off from", "screenOffFrom", display.screenOffFrom)}
             ${field("Screen back on at", "screenOffUntil", display.screenOffUntil)}
@@ -1629,10 +1886,12 @@
       ${field("Eufy website", "eufyUrl", (state.config.eufy || {}).url, "text", true)}`
       : `<h2>BirdNET</h2><p class="hint">BirdNET opens the Birdy page on the bird computer. The menu stays on the left.</p>
       ${field("BirdNET address", "birdUrl", (state.config.birdnet || {}).url, "text", true)}`;
-    if (current.id === "screen") body = `<h2>Screen</h2><p class="hint">The slideshow starts after 2 minutes with nobody touching the screen. The display switches off after 10 minutes. Type 0 for either one to leave it on. ${featureOn("eufy") ? "Cameras and Eufy stay lit." : "Cameras stay lit."}</p>
+    if (current.id === "screen") body = `<h2>Screen</h2><p class="hint">The slideshow starts after 2 minutes with nobody touching the screen. Each photo stays for 3 minutes. From 10:00 to 21:00 the display switches off after 30 minutes. From 21:00 to 10:00 it switches off after 5 minutes. Type 0 to leave a step on. ${featureOn("eufy") ? "Cameras and Eufy stay lit." : "Cameras stay lit."}</p>
       ${field("Brightness", "brightness", (state.config.display || {}).brightness, "number")}
       ${field("Minutes before the slideshow (0 means never)", "screensaverMinutes", minutesOf((state.config.display || {}).screensaverMinutes, 2), "number")}
-      ${field("Minutes before the screen switches off (0 means never)", "screenOffMinutes", minutesOf((state.config.display || {}).screenOffMinutes, 10), "number")}`;
+      ${field("Seconds each photo stays on screen", "slideSeconds", slideSeconds(), "number")}
+      ${field("Daytime minutes before the screen switches off, 10:00 to 21:00 (0 means never)", "screenOffDayMinutes", minutesOf((state.config.display || {}).screenOffDayMinutes, 30), "number")}
+      ${field("Night minutes before the screen switches off, 21:00 to 10:00 (0 means never)", "screenOffNightMinutes", minutesOf((state.config.display || {}).screenOffNightMinutes, 5), "number")}`;
     if (current.id === "done") body = `<h2>You’re ready</h2><p class="hint">The home screen is one tap away. You can change any of this later in Settings. Nothing you typed is sent anywhere except the services you signed in to, such as Ecowitt${featureOn("spotify") ? " and Spotify" : ""}.</p>`;
     const last = step >= steps.length - 1;
     view.innerHTML = `<div class="page">${pageHead("Set up", "Step " + (step + 1) + " of " + steps.length)}
@@ -1664,14 +1923,18 @@
       <button class="primary" type="button" data-act="bt-use" data-mac="${esc(device.mac)}">Use</button></div>`;
   }
 
+  function saverPhotos() {
+    return state.photos.length ? state.photos : [{ url: "/assets/moor.jpg" }, { url: "/assets/moor2.jpg" }, { url: "/assets/yard.jpg" }];
+  }
+
   function renderSaver() {
-    const photos = state.photos.length ? state.photos : [{ url: "/assets/moor.jpg" }, { url: "/assets/moor2.jpg" }, { url: "/assets/yard.jpg" }];
+    const photos = saverPhotos();
     const photo = photos[state.photoIndex % photos.length];
     const w = state.weather || {};
     const clock = nowParts();
     const spot = featureOn("spotify") ? (state.spotify || {}) : null;
     const bird = state.birds && state.birds.birds && state.birds.birds[0];
-    saver.innerHTML = `<div class="photo"><img src="${esc(photo.url)}" alt=""></div><div class="veil"></div>
+    saver.innerHTML = `<div class="photo photo-a on"><img src="${esc(photo.url)}" alt=""></div><div class="photo photo-b"><img alt=""></div><div class="veil"></div>
       <div class="clockwrap"><div class="clock" data-clock>${esc(clock.time)}</div><div class="date">${esc(clock.long)}</div><div class="place">${esc((state.config && state.config.placeName) || "Dalewood Farm")} · ${esc((state.config && state.config.placeDetail) || "Cropton")}</div></div>
       <div class="wx"><div>${icon(conditionIcon(w.icon), 72)}</div><div><div class="t">${nice(w.temp, 0)}°</div><div class="d">${esc(w.condition || "")}</div><div class="d">Feels like ${nice(w.feels, 0)}° · ${esc(w.windDir || "")} ${nice(w.windSpeed, 0)} km/h</div></div></div>
       <div class="bottom">
@@ -1679,6 +1942,67 @@
         <div class="pillx">${bird ? img(bird.image || "/assets/robin.jpg", "/assets/robin.jpg", bird.name) : ""}<div><div class="ti">${bird ? esc(bird.name) + " heard at " + esc(bird.time) : "No birds yet"}</div><div class="ar">${state.birds && state.birds.today != null ? state.birds.today + " bird detections today" : ""}</div></div></div>
       </div>
       <div class="dots">${photos.map((_, i) => `<i class="${i === state.photoIndex % photos.length ? "on" : ""}"></i>`).join("")}</div>`;
+    saver.dataset.photo = photo.url;
+    armSlide();
+  }
+
+  function patchSaver() {
+    if (state.route !== "screensaver" || saver.hidden) return;
+    if (!saver.querySelector(".photo")) {
+      renderSaver();
+      return;
+    }
+    const w = state.weather || {};
+    const clock = nowParts();
+    const clockEl = saver.querySelector("[data-clock]");
+    if (clockEl) clockEl.textContent = clock.time;
+    const dateEl = saver.querySelector(".clockwrap .date");
+    if (dateEl) dateEl.textContent = clock.long;
+    const tempEl = saver.querySelector(".wx .t");
+    if (tempEl) tempEl.textContent = nice(w.temp, 0) + "°";
+  }
+
+  function stopSlide() {
+    clearTimeout(slideTimer);
+    slideTimer = 0;
+  }
+
+  function armSlide() {
+    stopSlide();
+    if (state.screenOff || state.route !== "screensaver") return;
+    slideTimer = setTimeout(() => {
+      advanceSaverPhoto();
+      armSlide();
+    }, slideMs());
+  }
+
+  function advanceSaverPhoto() {
+    if (state.screenOff || state.route !== "screensaver") return;
+    const photos = saverPhotos();
+    if (!photos.length) return;
+    state.photoIndex = (state.photoIndex + 1) % photos.length;
+    const photo = photos[state.photoIndex];
+    const showing = saver.querySelector(".photo.on") || saver.querySelector(".photo");
+    const hidden = saver.querySelector(".photo:not(.on)") || saver.querySelector(".photo-b");
+    if (!showing || !hidden) {
+      renderSaver();
+      return;
+    }
+    const img = hidden.querySelector("img");
+    const swap = () => {
+      hidden.classList.add("on");
+      showing.classList.remove("on");
+      saver.dataset.photo = photo.url;
+      saver.querySelectorAll(".dots i").forEach((dot, index) => dot.classList.toggle("on", index === state.photoIndex));
+    };
+    if (img) {
+      img.onload = swap;
+      img.onerror = swap;
+      img.src = photo.url;
+      if (img.complete) swap();
+    } else {
+      swap();
+    }
   }
 
   function applyRoute() {
@@ -1702,7 +2026,16 @@
     if (showSaver) {
       stopPlayers();
       renderSaver();
-    } else if (STABLE.has(state.route) && state.built === state.route && !state.force) {
+    } else {
+      stopSlide();
+    }
+    if (showSaver) {
+      paintPanel();
+      document.documentElement.dataset.route = state.route;
+      refreshScrollHelp();
+      return;
+    }
+    if (STABLE.has(state.route) && state.built === state.route && !state.force) {
       paintPanel();
       return;
     } else {
@@ -1801,12 +2134,14 @@
     if (get("driveFolder") != null) cfg.drive.folder = get("driveFolder");
     if (get("driveKey") != null) cfg.drive.apiKey = get("driveKey");
     if (get("localDir") != null) cfg.drive.localDir = get("localDir");
+    if (get("slideSeconds") != null && get("slideSeconds") !== "") cfg.display.slideSeconds = Number(get("slideSeconds"));
     if (get("birdUrl") != null) cfg.birdnet.url = get("birdUrl");
     if (get("eufyUrl") != null) cfg.eufy.url = get("eufyUrl");
     if (get("eufyNames") != null) cfg.eufy.names = get("eufyNames");
-    ["brightness", "screensaverMinutes", "screenOffMinutes", "cursorHideSeconds", "screenOffFrom", "screenOffUntil"].forEach((key) => {
+    ["brightness", "screensaverMinutes", "screenOffDayMinutes", "screenOffNightMinutes", "cursorHideSeconds", "screenOffFrom", "screenOffUntil"].forEach((key) => {
       if (get(key) != null && get(key) !== "") cfg.display[key] = key.endsWith("From") || key.endsWith("Until") ? get(key) : Number(get(key));
     });
+    if (cfg.display.screenOffDayMinutes != null) cfg.display.screenOffMinutes = cfg.display.screenOffDayMinutes;
     if (form.querySelector("[name=keep-cameras]")) {
       cfg.display.keepAwake = Object.assign({}, cfg.display.keepAwake || {});
       AWAKE_SECTIONS.forEach((name) => {
@@ -2195,6 +2530,27 @@
     if (name === "wx-range") { state.graphRange = act.dataset.range === "7d" ? "7d" : "24h"; openGraph(state.graphMetric || "temp"); return; }
     if (name === "radar-open") { openRadarMap(); return; }
     if (name === "radar-close") { closeRadarMap(); return; }
+    if (name === "radar-range") {
+      state.radarRange = Number(act.dataset.range) || 50;
+      state.radarZoom = 0;
+      state.radarMapOffline = false;
+      const row = document.querySelector(".radar-ranges");
+      if (row) row.innerHTML = radarRangeButtons() + '<button type="button" data-act="radar-zoom" data-dir="in" aria-label="Zoom in">+</button><button type="button" data-act="radar-zoom" data-dir="out" aria-label="Zoom out">−</button>';
+      refreshRadarAircraft();
+      paintRadarMap();
+      return;
+    }
+    if (name === "radar-zoom") {
+      const canvas = document.getElementById("radar-canvas");
+      const width = canvas ? canvas.width : 1600;
+      const height = canvas ? canvas.height : 860;
+      const current = radarZoomLevel(width, height);
+      state.radarZoom = act.dataset.dir === "in" ? current + 1 : current - 1;
+      state.radarZoom = Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, state.radarZoom));
+      state.radarMapOffline = false;
+      paintRadarMap();
+      return;
+    }
     if (name === "open-birdy") { state.birdyFrame = true; state.force = true; applyRoute(); return; }
     if (name === "spot") spotifyCommand(act.dataset.cmd);
     if (name === "preset") {
@@ -2459,17 +2815,13 @@
     document.querySelectorAll("[data-home=weekday]").forEach((el) => { el.textContent = parts.weekday; });
     document.querySelectorAll("[data-home=day]").forEach((el) => { el.textContent = parts.day; });
   }, 1000);
-  setInterval(() => {
-    if (state.screenOff || state.route !== "screensaver" || !state.photos.length) return;
-    state.photoIndex = (state.photoIndex + 1) % state.photos.length;
-    renderSaver();
-  }, SAVER_MS);
+  setInterval(() => { watchTimeoutPeriod(); }, 15000);
   setInterval(() => {
     if (state.screenOff || state.pointerDown || watchingLive()) return;
     refresh().then(() => {
       paintPanel();
       if (state.route === "home") patchHome();
-      else if (state.route === "screensaver") renderSaver();
+      else if (state.route === "screensaver") patchSaver();
       else if (!STABLE.has(state.route)) { state.force = true; applyRoute(); }
       else if (state.route === "birds" && !document.querySelector("#view iframe")) { state.force = true; applyRoute(); }
       else if (state.route === "weather" && state.graphMetric) openGraph(state.graphMetric);
@@ -2494,7 +2846,9 @@
   setInterval(() => {
     if (state.screenOff) return;
     if (state.route !== "home" && !state.radarOpen) return;
-    api("/api/radar" + qs()).then((data) => {
+    const q = qs();
+    const extra = state.radarOpen ? ((q ? "&" : "?") + "range=" + encodeURIComponent(state.radarRange || 50)) : "";
+    api("/api/radar" + q + extra).then((data) => {
       state.radar = data;
       if (state.route === "home") patchRadarHome();
       if (state.radarOpen) paintRadarMap();
@@ -2527,6 +2881,10 @@
       keeps: keepsScreenOn,
       arm() { armIdle(true); },
       setMinute(ms) { state.msPerMinute = ms; },
+      setSlide(ms) { state.msPerSlide = ms; armSlide(); },
+      slideMs,
+      timeoutMinutes: currentScreenOffMinutes,
+      dayWindow: isDayTimeoutWindow,
       dark() { return state.screenOff; },
       blank() { blankScreen(); },
       wake() { wakeFromIdle(); },

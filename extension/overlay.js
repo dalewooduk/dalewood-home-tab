@@ -13,7 +13,9 @@
     screensaver: HOME + "#screensaver",
     eufy: "https://mysecurity.eufylife.com",
     screensaverMinutes: 2,
-    screenOffMinutes: 10,
+    screenOffMinutes: 30,
+    screenOffDayMinutes: 30,
+    screenOffNightMinutes: 5,
     keepAwake: { cameras: true, eufy: true },
     cursorHideSeconds: 4,
   };
@@ -95,9 +97,17 @@
     clearTimeout(offTimer);
     if (eufyStaysOn() || blanked) return;
     const saver = Number(nav.screensaverMinutes);
-    const off = Number(nav.screenOffMinutes);
+    const hour = new Date().getHours();
+    const minute = new Date().getMinutes();
+    const daytime = (hour > 10 || (hour === 10 && minute >= 0)) && hour < 21;
+    const dayOff = Number(nav.screenOffDayMinutes);
+    const nightOff = Number(nav.screenOffNightMinutes);
+    const fallback = Number(nav.screenOffMinutes);
+    const scheduled = daytime
+      ? (Number.isFinite(dayOff) ? dayOff : fallback)
+      : (Number.isFinite(nightOff) ? nightOff : fallback);
     const saverMin = Number.isFinite(saver) ? saver : 2;
-    const offMin = Number.isFinite(off) ? off : 10;
+    const offMin = Number.isFinite(scheduled) ? scheduled : (daytime ? 30 : 5);
     const offAt = offMin > 0 ? Date.now() + offMin * 60 * 1000 : 0;
     if (saverMin > 0) {
       idleTimer = setTimeout(() => {

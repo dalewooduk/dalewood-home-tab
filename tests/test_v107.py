@@ -202,11 +202,11 @@ class ConfigAndInstallTests(unittest.TestCase):
         self.assertIn("radarHomeCard", js)
         self.assertIn("wx-graph", js)
         self.assertIn("birdfeed", js)
-        self.assertIn("SAVER_MS = 50000", js)
+        self.assertIn("SAVER_MS = 180000", js)
         self.assertIn("object-fit:cover", css.replace(" ", ""))
         self.assertNotIn("Humidity", js[js.index("function renderHome"):js.index("function setText")])
         version = (root / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.8")
+        self.assertEqual(version, "1.0.9")
         self.assertEqual(demo.radar()["featured"]["military"], True)
         self.assertEqual(len(demo.weather()["daily"]), 5)
 

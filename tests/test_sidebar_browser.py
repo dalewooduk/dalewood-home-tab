@@ -219,6 +219,8 @@ class SidebarBrowserTests(unittest.TestCase):
                         const state = window.Dalewood;
                         state.config.display.screensaverMinutes = 4;
                         state.config.display.screenOffMinutes = 6;
+                        state.config.display.screenOffDayMinutes = 6;
+                        state.config.display.screenOffNightMinutes = 6;
                         state.config.display.keepAwake = { cameras: true, eufy: true };
                         window.__weather = 0;
                         window.__marks = { t0: Date.now(), saver: 0, off: 0 };
@@ -264,6 +266,8 @@ class SidebarBrowserTests(unittest.TestCase):
                 page.evaluate(
                     """() => {
                         window.Dalewood.config.display.screenOffMinutes = 30;
+                        window.Dalewood.config.display.screenOffDayMinutes = 30;
+                        window.Dalewood.config.display.screenOffNightMinutes = 30;
                         window.DalewoodScreen.setMinute(100);
                         window.DalewoodScreen.arm();
                     }"""
@@ -301,8 +305,10 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertTrue(page.locator("#panel [data-go=eufy]").evaluate("el => el.hidden"))
                 self.assertFalse(page.locator("[name=keep-home]").is_checked())
                 self.assertEqual(page.locator("[name=screensaverMinutes]").input_value(), "2")
-                self.assertEqual(page.locator("[name=screenOffMinutes]").input_value(), "10")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.8')")
+                self.assertEqual(page.locator("[name=screenOffDayMinutes]").input_value(), "30")
+                self.assertEqual(page.locator("[name=screenOffNightMinutes]").input_value(), "5")
+                self.assertEqual(page.locator("[name=slideSeconds]").input_value(), "180")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.9')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:

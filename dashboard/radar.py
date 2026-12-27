@@ -363,12 +363,17 @@ def lookup_route(callsign: str, lat: float, lon: float, military: bool = False) 
     return route
 
 
-def snapshot(lat: float, lon: float, *, demo: bool = False) -> dict:
+def miles_to_nm(miles: float) -> int:
+    return max(10, int(round(float(miles) / 1.150779)))
+
+
+def snapshot(lat: float, lon: float, *, demo: bool = False, radius_nm: int | None = None) -> dict:
     if demo:
         from . import demo as demo_mod
 
         return demo_mod.radar()
-    key = f"{lat:.3f},{lon:.3f}"
+    radius = int(radius_nm or RADIUS_NM)
+    key = f"{lat:.3f},{lon:.3f},{radius}"
     now = time.time()
     with _lock:
         cached = _cache.get("payload")
@@ -378,7 +383,7 @@ def snapshot(lat: float, lon: float, *, demo: bool = False) -> dict:
         with _lock:
             return _cache.get("payload") or {"ok": False, "aircraft": [], "featured": None, "nearby": 0, "error": ""}
     try:
-        aircraft, error = fetch_positions(lat, lon)
+        aircraft, error = fetch_positions(lat, lon, radius)
         featured = pick_featured(aircraft)
         route = {}
         if featured:

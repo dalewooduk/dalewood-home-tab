@@ -275,6 +275,7 @@ class ServerTests(unittest.TestCase):
         server_mod._store = Store(path)
         server_mod._history_path = Path(cls.tmp.name) / "history.json"
         server_mod._photo_cache = Path(cls.tmp.name) / "photos"
+        server_mod.maptiles.set_cache_dir(Path(cls.tmp.name) / "map-tiles")
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         cls.port = cls.httpd.server_address[1]
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
@@ -326,14 +327,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.9"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.10"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.8")
+            self.assertEqual(data["current"], "1.0.9")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.8"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.9"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -539,18 +540,22 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.8")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.9")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]
         self.assertFalse(default_config()["features"]["spotify"])
         self.assertFalse(default_config()["features"]["eufy"])
         self.assertEqual(display["screensaverMinutes"], 2)
-        self.assertEqual(display["screenOffMinutes"], 10)
+        self.assertEqual(display["slideSeconds"], 180)
+        self.assertEqual(display["screenOffDayMinutes"], 30)
+        self.assertEqual(display["screenOffNightMinutes"], 5)
         self.assertTrue(display["keepAwake"]["cameras"])
         self.assertTrue(display["keepAwake"]["eufy"])
         self.assertNotIn("home", display["keepAwake"])
-        self.assertEqual(server_mod.idle_settings({})["screenOffMinutes"], 10)
+        from datetime import datetime
+        self.assertEqual(server_mod.idle_settings({}, datetime(2026, 12, 27, 15, 0))["screenOffMinutes"], 30)
+        self.assertEqual(server_mod.idle_settings({}, datetime(2026, 12, 27, 22, 0))["screenOffMinutes"], 5)
         self.assertEqual(server_mod.idle_settings({"screensaverMinutes": 0})["screensaverMinutes"], 0)
         self.assertEqual(hostops.clamp_brightness(0), 5)
         self.assertEqual(hostops.clamp_brightness(0, allow_off=True), 0)
@@ -560,7 +565,9 @@ class BirdyAndGatewayTests(unittest.TestCase):
             path.write_text('{"display": {"screensaverMinutes": 5, "brightness": 70}}\n', encoding="utf-8")
             loaded = Store(path).snapshot()
             self.assertEqual(loaded["display"]["screensaverMinutes"], 5)
-            self.assertEqual(loaded["display"]["screenOffMinutes"], 10)
+            self.assertEqual(loaded["display"]["screenOffDayMinutes"], 30)
+            self.assertEqual(loaded["display"]["screenOffNightMinutes"], 5)
+            self.assertEqual(loaded["display"]["slideSeconds"], 180)
             self.assertTrue(loaded["display"]["keepAwake"]["cameras"])
             self.assertTrue(loaded["display"]["keepAwake"]["eufy"])
             self.assertFalse(loaded["features"]["spotify"])
