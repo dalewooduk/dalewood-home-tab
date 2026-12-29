@@ -1,4 +1,4 @@
-"""v1.0.10 checks: camera hold-to-move lasts up to 6 seconds and stops on release."""
+"""v1.0.10 checks: camera hold-to-move lasts up to 6 seconds, and live rain rate is read."""
 
 from __future__ import annotations
 

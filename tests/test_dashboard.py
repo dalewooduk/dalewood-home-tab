@@ -52,6 +52,7 @@ class WeatherTests(unittest.TestCase):
         self.assertAlmostEqual(got["temp"], 4.2, places=1)
         self.assertAlmostEqual(got["indoorTemp"], 18.6, places=1)
         self.assertAlmostEqual(got["rainToday"], 0.14 * 25.4, places=1)
+        self.assertAlmostEqual(got["rainRate"], 0.4, places=1)
         self.assertAlmostEqual(got["windSpeed"], 18.0, places=1)
         self.assertEqual(got["windDir"] if "windDir" in got else weather.compass_point(got["windDeg"]), "WSW")
         self.assertGreater(got["pressure"], 1000)
@@ -73,8 +74,47 @@ class WeatherTests(unittest.TestCase):
         self.assertAlmostEqual(got["temp"], 4.2)
         self.assertAlmostEqual(got["windSpeed"], 18.0, places=1)
         self.assertAlmostEqual(got["rainToday"], 3.6)
+        self.assertAlmostEqual(got["rainRate"], 0.4)
         self.assertAlmostEqual(got["indoorTemp"], 18.6)
         self.assertAlmostEqual(got["pressure"], 1008)
+
+    def test_gateway_reads_piezo_rain_rate(self):
+        payload = {
+            "common_list": [{"id": "0x02", "val": "4.2", "unit": "C"}],
+            "piezoRain": [{"id": "0x0E", "val": "1.6 mm/Hr"}, {"id": "0x10", "val": "2.4 mm"}],
+        }
+        got = weather.parse_gateway(payload)
+        self.assertAlmostEqual(got["rainRate"], 1.6)
+        self.assertAlmostEqual(got["rainToday"], 2.4)
+
+    def test_gateway_prefers_the_raining_sensor_when_both_are_present(self):
+        payload = {
+            "common_list": [{"id": "0x02", "val": "4.2", "unit": "C"}],
+            "rain": [{"id": "0x0E", "val": "0.0 mm/Hr"}, {"id": "0x10", "val": "0.0 mm"}],
+            "piezoRain": [{"id": "0x0E", "val": "2.2 mm/Hr"}, {"id": "0x10", "val": "5.1 mm"}],
+        }
+        got = weather.parse_gateway(payload)
+        self.assertAlmostEqual(got["rainRate"], 2.2)
+        self.assertAlmostEqual(got["rainToday"], 5.1)
+
+    def test_cloud_realtime_reads_piezo_rain_rate(self):
+        payload = {
+            "code": 0,
+            "data": {
+                "outdoor": {"temperature": {"value": "4.2", "unit": "°C"}},
+                "rainfall": {"rain_rate": {"value": "0.0", "unit": "mm/h"}, "daily": {"value": "0.0", "unit": "mm"}},
+                "rainfall_piezo": {"rain_rate": {"value": "1.8", "unit": "mm/h"}, "daily": {"value": "3.2", "unit": "mm"}},
+            },
+        }
+        got = weather.parse_cloud_realtime(payload)
+        self.assertAlmostEqual(got["rainRate"], 1.8)
+        self.assertAlmostEqual(got["rainToday"], 3.2)
+        assembled = weather.assemble(got, None, [], "Cropton")
+        self.assertAlmostEqual(assembled["rainRate"], 1.8)
+        js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('data-home="rain-rate"', js)
+        self.assertIn('setText("rain-rate", nice(w.rainRate))', js)
+        self.assertIn('statTile("Rain rate", nice(w.rainRate) + " mm/h")', js)
 
     def test_history_list_converts_fahrenheit(self):
         payload = {"data": {"outdoor": {"temperature": {"unit": "°F", "list": {"1700000000": "39.6", "1700003600": "41.0"}}}}}
