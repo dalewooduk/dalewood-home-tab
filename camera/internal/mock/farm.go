@@ -278,6 +278,13 @@ func (c *Camera) Requests() []Recorded {
 	return append([]Recorded(nil), c.reqs...)
 }
 
+// Move is the last continuous pan, tilt and zoom this stand-in received.
+func (c *Camera) Move() (pan, tilt, zoom int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pan, c.tilt, c.zoom
+}
+
 // LastAuthed returns the latest authenticated call whose path equals path.
 func (c *Camera) LastAuthed(method, path string) (Recorded, bool) {
 	c.mu.Lock()

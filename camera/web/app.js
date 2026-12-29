@@ -35,6 +35,9 @@ const state = {
 const axis = { x: 0, y: 0, zoom: 0, focus: 0, iris: 0 };
 const keys = new Set();
 let holdTimer = null;
+let holdLimit = null;
+const PTZ_HOLD_MS = 6000;
+const PTZ_KEEPALIVE_MS = 400;
 let sendChain = Promise.resolve();
 let lastSent = { pan: 0, tilt: 0, zoom: 0, focus: 0, iris: 0 };
 let pointerJoy = false;
@@ -461,8 +464,16 @@ function zeroAxes() {
 function poke() {
   queueSend();
   const moving = axis.x || axis.y || axis.zoom || axis.focus || axis.iris;
-  if (moving && !holdTimer) holdTimer = setInterval(queueSend, 400);
+  if (moving && !holdTimer) holdTimer = setInterval(queueSend, PTZ_KEEPALIVE_MS);
+  if (moving && !holdLimit) {
+    holdLimit = setTimeout(() => {
+      holdLimit = null;
+      zeroAxes();
+      poke();
+    }, PTZ_HOLD_MS);
+  }
   if (!moving && holdTimer) { clearInterval(holdTimer); holdTimer = null; }
+  if (!moving && holdLimit) { clearTimeout(holdLimit); holdLimit = null; }
 }
 
 function queueSend() {

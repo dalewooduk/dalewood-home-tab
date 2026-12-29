@@ -38,6 +38,10 @@ func (s *Server) ptz(w http.ResponseWriter, r *http.Request) {
 	mu := s.lockCam(cam.ID)
 	mu.Lock()
 	defer mu.Unlock()
+	if (pan != 0 || tilt != 0 || zoom != 0) && s.awaitingRelease(cam.ID) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	if err := s.client(cam).Continuous(ctx, cam.Channel, pan, tilt, zoom); err != nil {
@@ -80,6 +84,10 @@ func (s *Server) axis(w http.ResponseWriter, r *http.Request, kind string) {
 	mu := s.lockCam(cam.ID)
 	mu.Lock()
 	defer mu.Unlock()
+	if v != 0 && s.awaitingRelease(cam.ID) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	var err error

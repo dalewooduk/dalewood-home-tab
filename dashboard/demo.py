@@ -269,6 +269,6 @@ def system() -> dict:
             {"mac": "00:11:22:33:44:66", "name": "Yard speaker", "connected": False, "paired": True},
         ],
         "bluetoothOk": True,
-        "version": "1.0.9",
+        "version": "1.0.10",
         "demo": True,
     }

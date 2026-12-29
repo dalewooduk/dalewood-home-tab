@@ -48,11 +48,18 @@ type Server struct {
 	proxy  http.Handler
 }
 
+// ptzHoldLimit is the longest a continuous pan, tilt or zoom may run. The
+// dashboard refreshes a hold while a finger or button is down, and this limit
+// stops the camera if a release never arrives or the hold is kept alive too long.
+const ptzHoldLimit = 6 * time.Second
+
 type motion struct {
 	at              time.Time
+	started         time.Time
 	pan, tilt, zoom int
 	focus, iris     int
 	active          bool
+	needRelease     bool
 }
 
 type recording struct {
@@ -448,7 +455,9 @@ func (s *Server) note(id string, pan, tilt, zoom, focus, iris int, kind string) 
 		m = &motion{}
 		s.moves[id] = m
 	}
-	m.at = time.Now()
+	now := time.Now()
+	wasActive := m.active
+	m.at = now
 	switch kind {
 	case "ptz":
 		m.pan, m.tilt, m.zoom = pan, tilt, zoom
@@ -458,6 +467,20 @@ func (s *Server) note(id string, pan, tilt, zoom, focus, iris int, kind string) 
 		m.iris = iris
 	}
 	m.active = m.pan != 0 || m.tilt != 0 || m.zoom != 0 || m.focus != 0 || m.iris != 0
+	if m.active && !wasActive {
+		m.started = now
+	}
+	if !m.active {
+		m.started = time.Time{}
+		m.needRelease = false
+	}
+}
+
+func (s *Server) awaitingRelease(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.moves[id]
+	return m != nil && m.needRelease
 }
 
 func (s *Server) watch() {
@@ -477,7 +500,7 @@ func (s *Server) stopStale() {
 	s.mu.Lock()
 	var ids []string
 	for id, m := range s.moves {
-		if m.active && time.Since(m.at) > 2*time.Second {
+		if m.active && ptzHoldExpired(m) {
 			ids = append(ids, id)
 		}
 	}
@@ -493,7 +516,7 @@ func (s *Server) sendStop(id string) {
 	defer mu.Unlock()
 	s.mu.Lock()
 	m := s.moves[id]
-	if m == nil || !m.active || time.Since(m.at) < 2*time.Second {
+	if m == nil || !m.active || !ptzHoldExpired(m) {
 		s.mu.Unlock()
 		return
 	}
@@ -516,11 +539,23 @@ func (s *Server) sendStop(id string) {
 		_ = c.Iris(ctx, cam.Channel, 0)
 	}
 	s.mu.Lock()
-	if m2 := s.moves[id]; m2 != nil && time.Since(m2.at) >= 2*time.Second {
+	if m2 := s.moves[id]; m2 != nil && ptzHoldExpired(m2) {
 		m2.active = false
 		m2.pan, m2.tilt, m2.zoom, m2.focus, m2.iris = 0, 0, 0, 0, 0
+		m2.started = time.Time{}
+		m2.needRelease = true
 	}
 	s.mu.Unlock()
+}
+
+func ptzHoldExpired(m *motion) bool {
+	if m == nil || !m.active {
+		return false
+	}
+	if time.Since(m.at) > ptzHoldLimit {
+		return true
+	}
+	return !m.started.IsZero() && time.Since(m.started) > ptzHoldLimit
 }
 
 func (s *Server) dataDir() string {

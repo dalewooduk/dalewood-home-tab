@@ -2206,6 +2206,38 @@
     } catch (err) { toast(err.message); }
   }
 
+  const PTZ_HOLD_MS = 6000;
+  const PTZ_KEEPALIVE_MS = 400;
+  let ptzHold = null;
+
+  function endPtzHold() {
+    if (!ptzHold) return;
+    const hold = ptzHold;
+    ptzHold = null;
+    clearInterval(hold.keep);
+    clearTimeout(hold.limit);
+    if (hold.pad) hold.pad.classList.remove("held");
+    state.pointerDown = false;
+    sendPtz(0, 0, 0);
+  }
+
+  function beginPtzHold(pad, pan, tilt, zoom) {
+    endPtzHold();
+    if (pad) pad.classList.add("held");
+    state.pointerDown = true;
+    sendPtz(pan, tilt, zoom);
+    const hold = { pad, pan, tilt, zoom, keep: 0, limit: 0 };
+    hold.keep = setInterval(() => {
+      if (ptzHold !== hold) return;
+      sendPtz(hold.pan, hold.tilt, hold.zoom);
+    }, PTZ_KEEPALIVE_MS);
+    hold.limit = setTimeout(() => {
+      if (ptzHold !== hold) return;
+      endPtzHold();
+    }, PTZ_HOLD_MS);
+    ptzHold = hold;
+  }
+
   const PLAYER_BACKOFF_MS = [2000, 4000, 8000, 15000];
   const PLAYER_STALL_MS = 10000;
   const PLAYER_POLL_MS = 4000;
@@ -2664,12 +2696,18 @@
     const pad = event.target.closest("[data-ptz]");
     if (!pad) return;
     event.preventDefault();
-    state.pointerDown = true;
+    try { pad.setPointerCapture(event.pointerId); } catch (err) { /* capture is optional */ }
     const parts = pad.dataset.ptz.split(",").map(Number);
     const speed = ptzSpeed();
-    pad.classList.add("held");
-    sendPtz(parts[0] * speed, parts[1] * speed, parts[2] * speed);
-    const stop = () => { pad.classList.remove("held"); state.pointerDown = false; sendPtz(0, 0, 0); };
+    const pointerId = event.pointerId;
+    beginPtzHold(pad, parts[0] * speed, parts[1] * speed, parts[2] * speed);
+    const stop = (ev) => {
+      if (ev && ev.pointerId !== pointerId) {
+        window.addEventListener(ev.type, stop, { once: true });
+        return;
+      }
+      endPtzHold();
+    };
     window.addEventListener("pointerup", stop, { once: true });
     window.addEventListener("pointercancel", stop, { once: true });
   }
@@ -2712,14 +2750,14 @@
       if (map[event.key] && !event.repeat) {
         event.preventDefault();
         const m = map[event.key];
-        sendPtz(m[0] * speed, m[1] * speed, m[2] * speed);
+        beginPtzHold(null, m[0] * speed, m[1] * speed, m[2] * speed);
       }
     }
   });
   document.addEventListener("keyup", (event) => {
     if (Date.now() < state.swallowUntil) return;
     if (state.route !== "cameras") return;
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) sendPtz(0, 0, 0);
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) endPtzHold();
   });
 
   handle.addEventListener("click", () => {
@@ -2742,6 +2780,9 @@
   document.getElementById("wxmodal").addEventListener("click", onClick);
   document.getElementById("radarmap").addEventListener("click", onClick);
   view.addEventListener("pointerdown", onPointerDown);
+  view.addEventListener("contextmenu", (event) => {
+    if (event.target.closest("[data-ptz]")) event.preventDefault();
+  });
   view.addEventListener("input", onInput);
   view.addEventListener("submit", (event) => {
     event.preventDefault();

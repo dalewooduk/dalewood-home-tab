@@ -114,7 +114,7 @@ Open the camera from the grid.
 - Drag the round pad, or hold an arrow. Up on the screen tilts the camera up.
 - Zoom + and Zoom −.
 - The slider is the speed, from 1 to 100.
-- **Stop** stops a move immediately. Letting go also sends stop. If the phone locks or the page closes mid-move, the PC sends stop on its own after a couple of seconds so a dome is not left spinning.
+- **Stop** stops a move immediately. Letting go also sends stop. A hold lasts up to 6 seconds. If the phone locks or the page closes mid-move, the PC sends stop on its own after 6 seconds so a dome is not left spinning.
 - Presets: tap a saved view to go there. Aim the camera, type a number and a name (Gate, Feeders), press **Save view**. The DS-2DE4A225IW-DE has 300 preset slots. The first eight also answer the number keys.
 - Focus near / far, and iris close / open, appear when the camera reports them.
 
