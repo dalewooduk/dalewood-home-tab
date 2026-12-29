@@ -148,6 +148,44 @@ def _cloud_metric(group: dict, key: str) -> tuple[float | None, str]:
     return _num(node.get("value")), str(node.get("unit") or "")
 
 
+def _rain_items(block) -> list:
+    if isinstance(block, list):
+        return block
+    if isinstance(block, dict):
+        items = []
+        for key, val in block.items():
+            if isinstance(val, dict) and (val.get("id") or val.get("val") is not None):
+                item = dict(val)
+                item.setdefault("id", key)
+                items.append(item)
+            elif str(key).lower().startswith("0x"):
+                items.append({"id": key, "val": val})
+        return items
+    return []
+
+
+def _better_rain(current: tuple[float | None, str], candidate: tuple[float | None, str]) -> tuple[float | None, str]:
+    if candidate[0] is None:
+        return current
+    if current[0] is None:
+        return candidate
+    cur = to_mm(current[0], current[1])
+    nxt = to_mm(candidate[0], candidate[1])
+    if nxt is not None and (cur is None or nxt > cur):
+        return candidate
+    return current
+
+
+def _cloud_rain_metric(data: dict, key: str) -> tuple[float | None, str]:
+    best: tuple[float | None, str] = (None, "")
+    if not isinstance(data, dict):
+        return best
+    for name in ("rainfall_piezo", "rainfall", "rain"):
+        group = data.get(name)
+        best = _better_rain(best, _cloud_metric(group if isinstance(group, dict) else {}, key))
+    return best
+
+
 def parse_cloud_realtime(payload: dict) -> dict:
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict):
@@ -155,7 +193,6 @@ def parse_cloud_realtime(payload: dict) -> dict:
     outdoor = data.get("outdoor") or {}
     indoor = data.get("indoor") or {}
     solar = data.get("solar_and_uvi") or {}
-    rain = data.get("rainfall") or data.get("rainfall_piezo") or {}
     wind = data.get("wind") or {}
     pressure = data.get("pressure") or {}
 
@@ -169,8 +206,8 @@ def parse_cloud_realtime(payload: dict) -> dict:
     ihum, _ = _cloud_metric(indoor, "humidity")
     solar_v, su = _cloud_metric(solar, "solar")
     uvi, _ = _cloud_metric(solar, "uvi")
-    rate, ru = _cloud_metric(rain, "rain_rate")
-    daily, rdu = _cloud_metric(rain, "daily")
+    rate, ru = _cloud_rain_metric(data, "rain_rate")
+    daily, rdu = _cloud_rain_metric(data, "daily")
     speed, wu = _cloud_metric(wind, "wind_speed")
     gust, gu = _cloud_metric(wind, "wind_gust")
     direction, _ = _cloud_metric(wind, "wind_direction")
@@ -245,7 +282,12 @@ def parse_gateway(payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("The weather gateway did not return readings.")
     common = _index_list(payload.get("common_list"), _GATEWAY_IDS)
-    rain = _index_list(payload.get("rain"), _GATEWAY_IDS)
+    rain = _index_list(_rain_items(payload.get("rain")), _GATEWAY_IDS)
+    piezo = _index_list(_rain_items(payload.get("piezoRain")), _GATEWAY_IDS)
+    for name in ("rainRate", "rainToday"):
+        chosen = _better_rain(rain.get(name, (None, "")), piezo.get(name, (None, "")))
+        if chosen[0] is not None:
+            rain[name] = chosen
     common.update({k: v for k, v in rain.items() if k not in common or common[k][0] is None})
 
     def take(name: str):
@@ -344,16 +386,19 @@ def parse_cloud_history(payload: dict) -> list[dict]:
 def parse_cloud_history_series(payload: dict) -> list[dict]:
     """Temperature, rain and wind from one Ecowitt history reply, lined up by time."""
     data = (payload or {}).get("data") or {}
-    rain_group = data.get("rainfall") or data.get("rainfall_piezo") or data.get("rain") or {}
     series = {
         "temp": (_history_block(data, "outdoor", "temperature"), "temp"),
-        "rainRate": (rain_group.get("rain_rate") if isinstance(rain_group, dict) else {}, "rain"),
-        "rainToday": (rain_group.get("daily") if isinstance(rain_group, dict) else {}, "rain"),
         "windSpeed": (_history_block(data, "wind", "wind_speed"), "wind"),
         "windGust": (_history_block(data, "wind", "wind_gust"), "wind"),
     }
+    blocks = [(field, block, kind) for field, (block, kind) in series.items()]
+    for name in ("rainfall_piezo", "rainfall", "rain"):
+        group = data.get(name)
+        if isinstance(group, dict):
+            blocks.append(("rainRate", group.get("rain_rate") or {}, "rain"))
+            blocks.append(("rainToday", group.get("daily") or {}, "rain"))
     by_ts: dict[int, dict] = {}
-    for field, (block, kind) in series.items():
+    for field, block, kind in blocks:
         pairs, unit = _history_pairs(block if isinstance(block, dict) else {})
         for stamp, raw in pairs:
             try:
@@ -372,7 +417,9 @@ def parse_cloud_history_series(payload: dict) -> list[dict]:
             if value is None:
                 continue
             row = by_ts.setdefault(ts, {"ts": ts})
-            row[field] = round(value, 1)
+            previous = row.get(field)
+            if previous is None or value > previous:
+                row[field] = round(value, 1)
     points = [by_ts[key] for key in sorted(by_ts)]
     return points
 

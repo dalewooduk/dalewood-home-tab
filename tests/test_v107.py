@@ -87,6 +87,25 @@ class WeatherHistoryForecastTests(unittest.TestCase):
         self.assertAlmostEqual(rows[0]["rainRate"], 0.4)
         self.assertAlmostEqual(rows[0]["rainToday"], 3.6)
 
+    def test_history_series_reads_piezo_rain_rate(self):
+        payload = {
+            "data": {
+                "outdoor": {"temperature": {"unit": "°C", "list": {"1700000000": "4.2"}}},
+                "rainfall": {
+                    "rain_rate": {"unit": "mm/h", "list": {"1700000000": "0.0"}},
+                    "daily": {"unit": "mm", "list": {"1700000000": "0.0"}},
+                },
+                "rainfall_piezo": {
+                    "rain_rate": {"unit": "mm/h", "list": {"1700000000": "1.6"}},
+                    "daily": {"unit": "mm", "list": {"1700000000": "2.4"}},
+                },
+            }
+        }
+        rows = weather.parse_cloud_history_series(payload)
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0]["rainRate"], 1.6)
+        self.assertAlmostEqual(rows[0]["rainToday"], 2.4)
+
     def test_ukmo_daily_includes_rain_and_wind(self):
         payload = {
             "current": {"weather_code": 61},
@@ -206,7 +225,7 @@ class ConfigAndInstallTests(unittest.TestCase):
         self.assertIn("object-fit:cover", css.replace(" ", ""))
         self.assertNotIn("Humidity", js[js.index("function renderHome"):js.index("function setText")])
         version = (root / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.9")
+        self.assertEqual(version, "1.0.10")
         self.assertEqual(demo.radar()["featured"]["military"], True)
         self.assertEqual(len(demo.weather()["daily"]), 5)
 

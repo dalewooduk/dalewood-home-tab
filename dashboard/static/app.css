@@ -206,6 +206,7 @@ img{display:block;max-width:100%}
 .ptzcard{grid-column:2;grid-row:1/3;padding:22px;display:flex;flex-direction:column;align-items:center;gap:12px}
 .pad{display:grid;grid-template-columns:repeat(3,86px);grid-template-rows:repeat(3,86px);gap:10px}
 .pad button,.zbtn,.pset,.tool{background:rgba(255,255,255,.07);border-radius:22px}
+.pad button:active,.pad button.held,.zbtn:active,.zbtn.held{background:rgba(255,255,255,.18);color:#fff}
 .pad button{font-size:28px}
 .pad .home{background:#3b6cff;font-weight:750;font-size:18px}
 .zoomrow,.tools{display:flex;gap:10px;width:100%;justify-content:center;flex-wrap:wrap}
