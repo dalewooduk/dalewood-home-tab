@@ -25,7 +25,7 @@ def _free_port() -> int:
 class HoldToMoveSourceTests(unittest.TestCase):
     def test_version_and_six_second_hold_limit(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.10")
+        self.assertEqual(version, "1.0.11")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         cam_js = (ROOT / "camera" / "web" / "app.js").read_text(encoding="utf-8")
