@@ -12,12 +12,6 @@
   const ROUTES = ["home", "weather", "cameras", "spotify", "eufy", "birds", "settings", "setup", "bluetooth", "screensaver"];
   const STABLE = new Set(["home", "settings", "setup", "bluetooth", "cameras", "spotify", "eufy", "birds"]);
   const CAM_IMG = ["/assets/yard.jpg", "/assets/barn.jpg", "/assets/cattle.jpg"];
-  const PRESETS = [
-    { id: 1, name: "Gate" },
-    { id: 2, name: "Track" },
-    { id: 3, name: "Pens" },
-    { id: 4, name: "Lane" },
-  ];
 
   const ICONS = {
     home: '<path d="M4 11.5 12 5l8 6.5"/><path d="M7 10.5V19h10v-8.5"/>',
@@ -1568,7 +1562,6 @@
             <button class="zbtn" type="button" data-ptz="0,0,1">Zoom in</button>
           </div>
           <div class="speed"><span>Speed</span><input id="ptz-speed" type="range" min="10" max="80" value="40" aria-label="Move speed"></div>
-          <div class="presets">${PRESETS.map((p) => `<button class="pset" type="button" data-act="preset" data-preset="${p.id}">${esc(p.name)}</button>`).join("")}</div>
           <div class="tools">
             <button class="tool" type="button" data-act="snapshot">Snapshot</button>
             <button class="tool" type="button" data-act="fullscreen">${document.body.classList.contains("cam-expanded") ? "Exit" : "Fill the screen"}</button>
