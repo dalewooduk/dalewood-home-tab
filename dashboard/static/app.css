@@ -165,36 +165,48 @@ img{display:block;max-width:100%}
 .pagehead .when{margin-left:auto;text-align:right;font-size:22px;color:#aeb8cc}
 .pagehead .when b{display:block;color:#fff;font-size:32px;font-weight:500}
 
-.wxpage{flex:1;display:grid;grid-template-columns:1.35fr .95fr .9fr;grid-template-rows:1fr 340px;gap:18px;min-height:0}
-.outsidecard,.windcard,.hours,.fiveday{padding:26px 28px;min-height:0}
-.fiveday{padding:18px 22px}
-.outsidecard{grid-column:1;grid-row:1;display:flex;flex-direction:column}
-.bigtemp{font-size:132px;font-weight:300;letter-spacing:-5px;line-height:.85}
-.condline{display:flex;align-items:center;gap:12px;font-size:32px;font-weight:600}
-.pills{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
-.pill{background:rgba(255,255,255,.06);border-radius:16px;padding:10px 14px;min-width:90px}
-.pill .k{font-size:16px;color:#97a2b8}
-.pill .v{font-size:24px;font-weight:650}
-.spark{margin-top:auto;height:120px}
-.spark svg{width:100%;height:100%}
-.windcard{grid-column:2;grid-row:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
-.windfacts{display:flex;gap:28px;font-size:22px}
-.windfacts b{font-size:32px;font-weight:650}
-.stattiles{grid-column:3;grid-row:1;display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.stat{padding:16px 18px;display:flex;flex-direction:column;justify-content:center}
-.stat .k{font-size:18px;color:#97a2b8}
-.stat .v{font-size:32px;font-weight:650;margin-top:4px}
-.hours{grid-column:1/3;grid-row:2}
-.hourrow{display:flex;justify-content:space-between;margin-top:16px}
-.hourrow>div{text-align:center;min-width:70px}
-.hourrow .t{font-size:28px;font-weight:650;margin-top:6px}
-.hourrow .mm{font-size:16px;color:#97a2b8}
-.fiveday{grid-column:3;grid-row:2;overflow:hidden}
-.fiveday .ch{margin-bottom:4px}
-.dayline{display:flex;align-items:center;gap:8px;font-size:18px;padding:2px 0}
-.dayline .nm{width:58px;font-weight:650}
-.dayline .tx{flex:1;color:#aeb8cc}
-.dayline .hl{font-weight:650}
+.wxpage{flex:1;display:grid;grid-template-columns:minmax(0,1.22fr) minmax(0,1.02fr) minmax(430px,.96fr);grid-template-rows:minmax(0,1fr) 268px;grid-template-areas:"outside mid five" "hours hours five";gap:16px;min-height:0}
+.outsidecard,.windcard,.hours,.fiveday{padding:20px 22px;min-height:0}
+.outsidecard{grid-area:outside;display:flex;flex-direction:column}
+.bigtemp{font-size:118px;font-weight:300;letter-spacing:-5px;line-height:.85}
+.condline{display:flex;align-items:center;gap:12px;font-size:30px;font-weight:600}
+.pills{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.pill{background:rgba(255,255,255,.06);border-radius:16px;padding:8px 12px;min-width:84px}
+.pill .k{font-size:15px;color:#97a2b8}
+.pill .v{font-size:22px;font-weight:650}
+.spark{margin-top:10px;flex:1;min-height:180px}
+.spark svg{width:100%;height:100%;display:block}
+.spark .empty{display:flex;align-items:center;height:100%;color:#97a2b8;font-size:20px}
+.wxmid{grid-area:mid;display:flex;flex-direction:column;gap:12px;min-height:0}
+.windcard{display:flex;flex-direction:column;gap:6px;padding:14px 18px 12px;flex:none}
+.windbody{display:flex;align-items:center;justify-content:center;gap:18px}
+.windcard .compass{width:128px;height:128px;flex:none}
+.windfacts{display:flex;flex-direction:column;gap:8px;min-width:148px}
+.windfacts .k{display:block;font-size:15px;color:#97a2b8}
+.windfacts b{font-size:28px;font-weight:650}
+.windfacts small{font-size:16px;color:#aeb8cc;font-weight:400}
+.stattiles{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,minmax(0,1fr));gap:10px;min-height:0}
+.stat{padding:10px 14px;display:flex;flex-direction:column;justify-content:center;min-height:0;border-radius:24px}
+.stat .k{font-size:16px;color:#97a2b8}
+.stat .v{font-size:28px;font-weight:650;margin-top:2px;line-height:1.1}
+.hours{grid-area:hours;display:flex;flex-direction:column;padding:16px 22px 14px}
+.hourrow{flex:1;display:flex;justify-content:space-between;align-items:stretch;margin-top:8px;min-height:0}
+.hourrow>div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-width:0}
+.hourrow .hlab{font-size:20px;color:#cfd6e4}
+.hourrow .hico{color:#8fc1ff;margin-top:8px}
+.hourrow .t{font-size:34px;font-weight:650;margin-top:6px}
+.hourrow .mm{font-size:18px;color:#97a2b8;min-height:22px}
+.fiveday{grid-area:five;display:flex;flex-direction:column;padding:18px 20px 14px;overflow:hidden}
+.fiveday .ch{margin-bottom:6px;flex:none}
+.daylist{flex:1;display:flex;flex-direction:column;min-height:0}
+.dayline{flex:1;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:8px 2px;border-top:1.5px solid rgba(255,255,255,.08);min-height:0}
+.dayline:first-child{border-top:0}
+.daymain{display:flex;align-items:center;gap:10px;min-width:0}
+.dayline .nm{width:78px;flex:none;font-size:28px;font-weight:700}
+.dayline .tx{flex:1;min-width:0;font-size:24px;color:#d5deee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dayline .hl{margin-left:auto;flex:none;font-size:30px;font-weight:700;display:flex;align-items:baseline;gap:10px}
+.dayline .hl span{color:#8f9ab0;font-weight:500;font-size:24px}
+.dayline .meta{padding-left:88px;font-size:20px;color:#aeb8cc;line-height:1.3}
 
 .campage{flex:1;display:grid;grid-template-columns:1fr 380px;grid-template-rows:1fr 190px;gap:16px;min-height:0}
 .stagecam{position:relative;border-radius:28px;overflow:hidden;background:#11151f;min-height:0}
@@ -323,8 +335,7 @@ body.cam-expanded .fs-zoom{display:flex;flex-direction:column;gap:8px}
 .tapstat{cursor:pointer}
 .tapstat:active,.windcard:active,.stattiles .stat.tap:active{transform:scale(.99)}
 .stattiles .stat.tap{cursor:pointer}
-.dayline{flex-wrap:wrap}
-.dayline .meta{width:100%;padding-left:68px;font-size:14px;color:#97a2b8;line-height:1.2}
+.wxpage .stat{border-radius:24px}
 
 .flap{display:flex;align-items:center;gap:8px;margin-top:4px}
 .flap .ap{min-width:70px;padding:5px 8px;border-radius:10px;background:#101624;border:1px solid rgba(255,255,255,.12);text-align:center;font-weight:750;letter-spacing:1px;font-size:22px}
@@ -359,7 +370,7 @@ body.cam-expanded .fs-zoom{display:flex;flex-direction:column;gap:8px}
 .ranges{display:flex;gap:10px;margin:16px 0}
 .ranges button{min-height:56px;padding:0 22px;border-radius:16px;background:rgba(255,255,255,.08);font-size:20px;font-weight:650}
 .ranges button.on{background:#3b6cff}
-.radar-ranges{margin:12px 0 10px}
+.radar-ranges{margin:12px 0 10px;flex-wrap:wrap}
 .radar-ranges button{min-width:88px}
 .graphwrap{flex:1;min-height:0;position:relative}
 .graphwrap svg,.graphwrap canvas{width:100%;height:100%}

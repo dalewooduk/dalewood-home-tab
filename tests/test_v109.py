@@ -105,6 +105,8 @@ class RadarMapTileTests(unittest.TestCase):
         self.assertEqual(radar.miles_to_nm(25), 22)
         self.assertEqual(radar.miles_to_nm(50), 43)
         self.assertEqual(radar.miles_to_nm(100), 87)
+        self.assertEqual(radar.miles_to_nm(5), 4)
+        self.assertEqual(radar.miles_to_nm(10), 9)
 
 
 class ScreensaverAndTimeoutTests(unittest.TestCase):
@@ -177,7 +179,7 @@ class ScreensaverAndTimeoutTests(unittest.TestCase):
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.11")
+        self.assertEqual(version, "1.0.12")
         self.assertIn("SAVER_MS = 180000", js)
         self.assertIn("function armSlide()", js)
         self.assertIn("function stopSlide()", js)

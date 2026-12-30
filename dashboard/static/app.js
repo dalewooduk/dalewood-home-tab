@@ -632,7 +632,7 @@
     const y = 60 - Math.cos(angle) * 36;
     const bx = 60 - Math.sin(angle) * 16;
     const by = 60 + Math.cos(angle) * 16;
-    return `<svg width="168" height="168" viewBox="0 0 120 120" aria-hidden="true">
+    return `<svg class="compass" width="132" height="132" viewBox="0 0 120 120" aria-hidden="true">
       <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="3"/>
       <text x="60" y="18" text-anchor="middle" fill="#dbe2ef" font-size="13" font-family="Inter">N</text>
       <text x="104" y="64" text-anchor="middle" fill="#dbe2ef" font-size="12" font-family="Inter">E</text>
@@ -650,13 +650,30 @@
     const min = Math.min.apply(null, temps) - 0.3;
     const max = Math.max.apply(null, temps) + 0.3;
     const w = 680;
-    const h = 110;
+    const h = 540;
+    const padL = 46;
+    const padR = 16;
+    const padT = 36;
+    const padB = 40;
     const coords = points.map((p, i) => {
-      const x = 8 + (i / (points.length - 1)) * (w - 16);
-      const y = 16 + (1 - (Number(p.temp) - min) / (max - min || 1)) * (h - 32);
-      return x.toFixed(1) + "," + y.toFixed(1);
+      const x = padL + (i / (points.length - 1)) * (w - padL - padR);
+      const y = padT + (1 - (Number(p.temp) - min) / (max - min || 1)) * (h - padT - padB);
+      return { x, y };
     });
-    return `<svg viewBox="0 0 ${w} ${h}" aria-label="Temperature today"><path d="M${coords.join(" L")}" fill="none" stroke="#8fc1ff" stroke-width="4" stroke-linejoin="round"/><text x="8" y="16" fill="#97a2b8" font-size="14" font-family="Inter">${esc(nice(max, 0))}°</text></svg>`;
+    const line = coords.map((c) => c.x.toFixed(1) + "," + c.y.toFixed(1)).join(" ");
+    const area = `${padL},${h - padB} ${line} ${coords[coords.length - 1].x.toFixed(1)},${h - padB}`;
+    const mid = coords[Math.floor((coords.length - 1) / 2)];
+    const grid = [0, 0.5, 1].map((frac) => {
+      const y = padT + (1 - frac) * (h - padT - padB);
+      const val = min + frac * (max - min);
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,.08)"/><text x="4" y="${(y + 6).toFixed(1)}" fill="#97a2b8" font-size="18" font-family="Inter">${esc(nice(val, 0))}°</text>`;
+    }).join("");
+    const labels = [
+      [coords[0], points[0].t || ""],
+      [mid, points[Math.floor((points.length - 1) / 2)].t || ""],
+      [coords[coords.length - 1], points[points.length - 1].t || ""],
+    ].map(([c, label]) => `<text x="${c.x.toFixed(1)}" y="${h - 10}" text-anchor="middle" fill="#97a2b8" font-size="17" font-family="Inter">${esc(label)}</text>`).join("");
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" aria-label="Temperature today"><text x="${padL}" y="24" fill="#97a2b8" font-size="18" font-family="Inter">Temperature today</text>${grid}<polygon points="${area}" fill="rgba(143,193,255,.16)"/><polyline points="${line}" fill="none" stroke="#8fc1ff" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>${labels}</svg>`;
   }
 
   function img(src, fallback, alt) {
@@ -1108,7 +1125,35 @@
   }
 
   function radarRangeButtons() {
-    return [25, 50, 100].map((miles) => `<button type="button" data-act="radar-range" data-range="${miles}" class="${Number(state.radarRange) === miles ? "on" : ""}">${miles} mi</button>`).join("");
+    return [5, 10, 25, 50, 100].map((miles) => `<button type="button" data-act="radar-range" data-range="${miles}" class="${Number(state.radarRange) === miles ? "on" : ""}">${miles} mi</button>`).join("");
+  }
+
+  function radarRingLabel(miles) {
+    const value = Number(miles);
+    const text = Math.abs(value - Math.round(value)) < 0.05 ? String(Math.round(value)) : value.toFixed(1);
+    return text + " mi";
+  }
+
+  function drawRangeRings(ctx, cx, cy, ringPx, rangeMi) {
+    ctx.strokeStyle = "rgba(143,193,255,.45)";
+    ctx.lineWidth = 2;
+    [0.33, 0.66, 1].forEach((frac) => {
+      const radius = ringPx * frac;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      const label = radarRingLabel(Number(rangeMi) * frac);
+      const lx = cx + 8;
+      const ly = cy - radius + 18;
+      ctx.font = "18px Inter, sans-serif";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "rgba(8,16,24,.88)";
+      ctx.strokeText(label, lx, ly);
+      ctx.fillStyle = "#d7e6ff";
+      ctx.fillText(label, lx, ly);
+      ctx.strokeStyle = "rgba(143,193,255,.45)";
+      ctx.lineWidth = 2;
+    });
   }
 
   function openRadarMap() {
@@ -1152,13 +1197,7 @@
     const cx = w / 2;
     const cy = h / 2;
     const maxR = Math.min(w, h) * 0.42;
-    ctx.strokeStyle = "rgba(143,193,255,.28)";
-    ctx.lineWidth = 2;
-    [0.33, 0.66, 1].forEach((frac) => {
-      ctx.beginPath();
-      ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
-      ctx.stroke();
-    });
+    drawRangeRings(ctx, cx, cy, maxR, Number(state.radarRange || 50));
     ctx.fillStyle = "#dbe2ef";
     ctx.font = "22px Inter, sans-serif";
     ctx.fillText((state.config && state.config.placeDetail) || "Cropton", cx + 10, cy - 10);
@@ -1223,13 +1262,7 @@
     const home = radarHomeLatLon();
     const origin = projectRadar(home.lat, home.lon, w, h, zoom);
     const ring = (state.radarRange || 50) / Math.max(1e-9, milesPerPixel(home.lat, zoom));
-    ctx.strokeStyle = "rgba(143,193,255,.45)";
-    ctx.lineWidth = 2;
-    [0.33, 0.66, 1].forEach((frac) => {
-      ctx.beginPath();
-      ctx.arc(origin.x, origin.y, ring * frac, 0, Math.PI * 2);
-      ctx.stroke();
-    });
+    drawRangeRings(ctx, origin.x, origin.y, ring, state.radarRange || 50);
     ctx.fillStyle = "#f4f7ff";
     ctx.beginPath();
     ctx.arc(origin.x, origin.y, 7, 0, Math.PI * 2);
@@ -1512,24 +1545,28 @@
           </div>
           <div class="spark">${spark(w.history)}</div>
         </section>
-        <section class="glass windcard tapstat" data-act="wx-graph" data-metric="wind"><div class="ch">Wind <span class="src">Tap for graph</span></div>${compass(w.windDeg)}
-          <div class="windfacts"><div>Direction<br><b>${esc(w.windDir || "—")}</b></div><div>Speed<br><b>${nice(w.windSpeed, 0)}</b> km/h</div><div>Gust<br><b>${nice(w.windGust, 0)}</b> km/h</div></div>
-        </section>
-        <div class="stattiles">
-          ${statTile("Temperature", nice(w.temp) + "°", "temp")}
-          ${statTile("Rain today", nice(w.rainToday) + " mm", "rain")}
-          ${statTile("Humidity", nice(w.humidity, 0) + "%")}
-          ${statTile("Rain rate", nice(w.rainRate) + " mm/h")}
-          ${statTile("Pressure", nice(w.pressure, 0) + " hPa")}
-          ${statTile("UV index", (w.uv == null ? "—" : nice(w.uv, 0)) + (w.uvLabel ? " · " + w.uvLabel : ""))}
-          ${statTile("Solar", nice(w.solar, 0) + " W/m²")}
-          ${statTile("Indoor humidity", nice(w.indoorHumidity, 0) + "%")}
+        <div class="wxmid">
+          <section class="glass windcard tapstat" data-act="wx-graph" data-metric="wind"><div class="ch">Wind <span class="src">Tap for graph</span></div>
+            <div class="windbody">${compass(w.windDeg)}
+              <div class="windfacts"><div><span class="k">Direction</span><b>${esc(w.windDir || "—")}</b></div><div><span class="k">Speed</span><b>${nice(w.windSpeed, 0)}</b><small> km/h</small></div><div><span class="k">Gust</span><b>${nice(w.windGust, 0)}</b><small> km/h</small></div></div>
+            </div>
+          </section>
+          <div class="stattiles">
+            ${statTile("Temperature", nice(w.temp) + "°", "temp")}
+            ${statTile("Rain today", nice(w.rainToday) + " mm", "rain")}
+            ${statTile("Humidity", nice(w.humidity, 0) + "%")}
+            ${statTile("Rain rate", nice(w.rainRate) + " mm/h")}
+            ${statTile("Pressure", nice(w.pressure, 0) + " hPa")}
+            ${statTile("UV index", (w.uv == null ? "—" : nice(w.uv, 0)) + (w.uvLabel ? " · " + w.uvLabel : ""))}
+            ${statTile("Solar", nice(w.solar, 0) + " W/m²")}
+            ${statTile("Indoor humidity", nice(w.indoorHumidity, 0) + "%")}
+          </div>
         </div>
         <section class="glass hours"><div class="ch">Next hours <span class="src">Forecast</span></div>
-          <div class="hourrow">${hours.map((hour) => `<div><div>${esc(hour.label)}</div><div style="color:#8fc1ff">${icon(conditionIcon(hour.code), 32)}</div><div class="t">${nice(hour.temp, 0)}°</div><div class="mm">${hour.rain ? nice(hour.rain) + " mm" : ""}</div></div>`).join("")}</div>
+          <div class="hourrow">${hours.map((hour) => `<div><div class="hlab">${esc(hour.label)}</div><div class="hico">${icon(conditionIcon(hour.code), 42)}</div><div class="t">${nice(hour.temp, 0)}°</div><div class="mm">${hour.rain ? nice(hour.rain) + " mm" : ""}</div></div>`).join("")}</div>
         </section>
         <section class="glass fiveday"><div class="ch">5-day forecast <span class="src">${esc((w.forecastSource || "Met Office") === "metoffice" ? "Met Office" : "Met Office UK")}</span></div>
-          ${days.map((day) => `<div class="dayline"><span class="nm">${esc(day.label)}</span>${icon(conditionIcon(day.code), 26)}<span class="tx">${esc(day.text || "")}</span><span class="hl">${nice(day.high, 0)}° ${nice(day.low, 0)}°</span><div class="meta">${day.rainChance != null ? esc(day.rainChance) + "% rain" : ""}${day.rain != null ? " · " + nice(day.rain) + " mm" : ""}${day.wind != null ? " · " + esc(day.windDir || "") + " " + nice(day.wind, 0) + " km/h" : ""}</div></div>`).join("")}
+          <div class="daylist">${days.map((day) => `<div class="dayline"><div class="daymain"><span class="nm">${esc(day.label)}</span>${icon(conditionIcon(day.code), 40)}<span class="tx">${esc(day.text || "")}</span><span class="hl"><b>${nice(day.high, 0)}°</b><span>${nice(day.low, 0)}°</span></span></div><div class="meta">${day.rainChance != null ? esc(day.rainChance) + "% rain" : ""}${day.rain != null ? " · " + nice(day.rain) + " mm" : ""}${day.wind != null ? " · " + esc(day.windDir || "") + " " + nice(day.wind, 0) + " km/h" : ""}</div></div>`).join("")}</div>
         </section>
       </div></div>`;
   }

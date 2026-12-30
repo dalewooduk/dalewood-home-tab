@@ -364,7 +364,7 @@ def lookup_route(callsign: str, lat: float, lon: float, military: bool = False) 
 
 
 def miles_to_nm(miles: float) -> int:
-    return max(10, int(round(float(miles) / 1.150779)))
+    return max(1, int(round(float(miles) / 1.150779)))
 
 
 def snapshot(lat: float, lon: float, *, demo: bool = False, radius_nm: int | None = None) -> dict:
