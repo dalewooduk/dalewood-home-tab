@@ -45,7 +45,7 @@ def _wait_health(port: int, proc: subprocess.Popen, timeout: float = 15) -> None
 class DockerSourceTests(unittest.TestCase):
     def test_version_docker_files_and_pwa_markup(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.14")
+        self.assertEqual(version, "1.0.15")
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         entry = (ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
@@ -260,6 +260,16 @@ class CompactLayoutBrowserTests(unittest.TestCase):
                     page.set_viewport_size({"width": width, "height": height})
                     page.goto(f"http://127.0.0.1:{self.port}/?demo=1#{route}", wait_until="domcontentloaded")
                     page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                    page.wait_for_function(
+                        """() => {
+                            const stage = document.getElementById('stage');
+                            if (!stage) return false;
+                            const compact = document.documentElement.classList.contains('compact');
+                            if (compact) return Math.abs(stage.getBoundingClientRect().width - window.innerWidth) <= 2;
+                            const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1200);
+                            return stage.style.width === '1920px' && Math.abs(parseFloat(stage.style.zoom) - scale) < 0.02;
+                        }"""
+                    )
                     info = page.evaluate(
                         """() => {
                             const stage = document.getElementById('stage');
@@ -269,10 +279,16 @@ class CompactLayoutBrowserTests(unittest.TestCase):
                                 overflowX: document.documentElement.scrollWidth > window.innerWidth + 2,
                                 stageW: stage.getBoundingClientRect().width,
                                 viewW: view.getBoundingClientRect().width,
+                                zoom: stage.style.zoom,
                             };
                         }"""
                     )
-                    self.assertTrue(info["compact"], (width, height, route, info))
+                    landscape_tablet = width > height and width >= 800 and height >= 480
+                    if landscape_tablet:
+                        self.assertFalse(info["compact"], (width, height, route, info))
+                        self.assertEqual(page.evaluate("() => document.getElementById('stage').style.width"), "1920px")
+                    else:
+                        self.assertTrue(info["compact"], (width, height, route, info))
                     self.assertFalse(info["overflowX"], (width, height, route, info))
                     self.assertLessEqual(info["stageW"], width + 2)
                     if route == "weather":
@@ -287,6 +303,8 @@ class CompactLayoutBrowserTests(unittest.TestCase):
                     if route == "home":
                         page.locator("#handle").click()
                         self.assertTrue(page.locator("#panel.open").is_visible())
+                        self.assertEqual(page.locator(".home-still .feed").count(), 3)
+                        self.assertTrue(page.locator(".radar").is_visible())
             finally:
                 browser.close()
 

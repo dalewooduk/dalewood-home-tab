@@ -179,7 +179,7 @@ class ScreensaverAndTimeoutTests(unittest.TestCase):
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.14")
+        self.assertEqual(version, "1.0.15")
         self.assertIn("SAVER_MS = 180000", js)
         self.assertIn("function armSlide()", js)
         self.assertIn("function stopSlide()", js)
