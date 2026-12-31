@@ -54,7 +54,7 @@
     graphMetric: "",
     radarOpen: false,
     radarPick: "",
-    radarRange: 50,
+    radarRange: 5,
     radarZoom: 0,
     radarMapOffline: false,
     birdyFrame: false,
@@ -1102,7 +1102,7 @@
 
   function zoomForRange(lat, rangeMi, width, height) {
     const radiusPx = Math.max(80, Math.min(width, height) * 0.42);
-    const wanted = Math.max(1, Number(rangeMi) || 50) / radiusPx;
+    const wanted = Math.max(1, Number(rangeMi) || 5) / radiusPx;
     for (let zoom = MAP_MAX_ZOOM; zoom >= MAP_MIN_ZOOM; zoom -= 1) {
       if (milesPerPixel(lat, zoom) >= wanted) return zoom;
     }
@@ -1112,7 +1112,7 @@
   function radarZoomLevel(width, height) {
     const home = radarHomeLatLon();
     if (state.radarZoom) return Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, state.radarZoom));
-    return zoomForRange(home.lat, state.radarRange || 50, width, height);
+    return zoomForRange(home.lat, state.radarRange || 5, width, height);
   }
 
   function projectRadar(lat, lon, width, height, zoom) {
@@ -1152,10 +1152,16 @@
     return tile.z + "/" + tile.x + "/" + tile.y;
   }
 
-  function trimRadarTiles() {
+  function trimRadarTiles(tiles) {
+    const keep = {};
+    (tiles || []).forEach((tile) => { keep[radarTileKey(tile)] = true; });
     const keys = Object.keys(radarTileImages);
-    if (keys.length <= 36) return;
-    keys.slice(0, keys.length - 36).forEach((key) => { delete radarTileImages[key]; });
+    // A 5 mi view can need about 35 tiles. Keep the current view, and do not
+    // drop tiles that are still on screen or the map reloads them forever.
+    if (keys.length <= 96) return;
+    keys.forEach((key) => {
+      if (!keep[key]) delete radarTileImages[key];
+    });
   }
 
   function requestRadarTiles(tiles) {
@@ -1173,7 +1179,7 @@
       };
       img.src = "/media/map-tile?z=" + tile.z + "&x=" + tile.x + "&y=" + tile.y;
     });
-    trimRadarTiles();
+    trimRadarTiles(tiles);
   }
 
   function radarRangeButtons() {
@@ -1211,7 +1217,7 @@
   function openRadarMap() {
     state.radarOpen = true;
     state.radarMapOffline = false;
-    if (!state.radarRange) state.radarRange = 50;
+    if (!state.radarRange) state.radarRange = 5;
     const modal = document.getElementById("radarmap");
     modal.hidden = false;
     const place = (state.config && state.config.placeDetail) || "Cropton";
@@ -1234,7 +1240,7 @@
   }
 
   function refreshRadarAircraft() {
-    const range = state.radarRange || 50;
+    const range = state.radarRange || 5;
     const q = qs();
     const extra = (q ? "&" : "?") + "range=" + encodeURIComponent(range);
     api("/api/radar" + q + extra).then((data) => {
@@ -1249,7 +1255,7 @@
     const cx = w / 2;
     const cy = h / 2;
     const maxR = Math.min(w, h) * 0.42;
-    drawRangeRings(ctx, cx, cy, maxR, Number(state.radarRange || 50));
+    drawRangeRings(ctx, cx, cy, maxR, Number(state.radarRange || 5));
     ctx.fillStyle = "#dbe2ef";
     ctx.font = "22px Inter, sans-serif";
     ctx.fillText((state.config && state.config.placeDetail) || "Cropton", cx + 10, cy - 10);
@@ -1258,7 +1264,7 @@
     ctx.arc(cx, cy, 6, 0, Math.PI * 2);
     ctx.fill();
     const aircraft = (state.radar && state.radar.aircraft) || [];
-    const range = Number(state.radarRange || 50);
+    const range = Number(state.radarRange || 5);
     aircraft.forEach((item) => {
       const dist = Number(item.distanceMi || 0);
       const bearing = Number(item.bearing || 0) * Math.PI / 180;
@@ -1313,8 +1319,8 @@
     }
     const home = radarHomeLatLon();
     const origin = projectRadar(home.lat, home.lon, w, h, zoom);
-    const ring = (state.radarRange || 50) / Math.max(1e-9, milesPerPixel(home.lat, zoom));
-    drawRangeRings(ctx, origin.x, origin.y, ring, state.radarRange || 50);
+    const ring = (state.radarRange || 5) / Math.max(1e-9, milesPerPixel(home.lat, zoom));
+    drawRangeRings(ctx, origin.x, origin.y, ring, state.radarRange || 5);
     ctx.fillStyle = "#f4f7ff";
     ctx.beginPath();
     ctx.arc(origin.x, origin.y, 7, 0, Math.PI * 2);
@@ -2496,11 +2502,7 @@
       }
       video.removeAttribute("src");
       video.style.display = "none";
-      const imgEl = video.parentElement && video.parentElement.querySelector("img");
-      if (imgEl && session.cam && session.cam.id && !imgEl.getAttribute("src")) {
-        imgEl.style.display = "";
-        imgEl.src = camStill(session.cam, state.camIndex);
-      }
+      keepStillVisible(video);
     }
     function stop() {
       session.stopped = true;
@@ -2650,16 +2652,13 @@
           closePeer();
           return;
         }
-        const imgEl = video.parentElement && video.parentElement.querySelector("img");
         if (session.mjpeg) {
           video.style.display = "none";
-          if (imgEl) imgEl.style.display = "";
+          keepStillVisible(video);
+        } else if (videoHasPicture(video)) {
+          revealLiveVideo(video);
         } else {
-          video.style.display = "block";
-          if (imgEl) {
-            imgEl.style.display = "none";
-            imgEl.removeAttribute("src");
-          }
+          keepStillVisible(video);
         }
         session.lastAdvance = Date.now();
         session.lastTime = Number(video.currentTime) || 0;
@@ -2686,6 +2685,68 @@
 
   function playerStartMs(profile) {
     return profile === "main" ? PLAYER_START_HD_MS : PLAYER_START_MS;
+  }
+
+  function remoteLiveView() {
+    return !/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname);
+  }
+
+  function videoHasPicture(video) {
+    return !!(video && video.videoWidth > 0 && video.readyState >= 2);
+  }
+
+  function keepStillVisible(video) {
+    const imgEl = video && video.parentElement && video.parentElement.querySelector("img");
+    if (!imgEl) return;
+    imgEl.style.display = "";
+    if (!imgEl.getAttribute("src") && state.cameras[state.camIndex]) {
+      imgEl.src = camStill(state.cameras[state.camIndex], state.camIndex);
+    }
+  }
+
+  function revealLiveVideo(video) {
+    if (!videoHasPicture(video)) {
+      keepStillVisible(video);
+      return false;
+    }
+    video.style.display = "block";
+    const imgEl = video.parentElement && video.parentElement.querySelector("img");
+    if (imgEl) imgEl.style.display = "none";
+    return true;
+  }
+
+  function waitForVideoPicture(video, isStopped, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      const started = Date.now();
+      let timer = 0;
+      let finished = false;
+      const done = (err) => {
+        if (finished) return;
+        finished = true;
+        if (timer) clearInterval(timer);
+        video.removeEventListener("loadeddata", check);
+        video.removeEventListener("playing", check);
+        video.removeEventListener("resize", check);
+        if (err) reject(err);
+        else resolve();
+      };
+      const check = () => {
+        if (isStopped()) {
+          done(new Error("stopped"));
+          return;
+        }
+        if (videoHasPicture(video)) {
+          done();
+          return;
+        }
+        if (Date.now() - started > timeoutMs) done(new Error("no picture"));
+      };
+      video.addEventListener("loadeddata", check);
+      video.addEventListener("playing", check);
+      video.addEventListener("resize", check);
+      timer = setInterval(check, 120);
+      check();
+    });
   }
 
   function browserSupportsHevc() {
@@ -2715,16 +2776,17 @@
   function mseCodecs() {
     const h264 = ["avc1.640029", "avc1.64002A", "avc1.640032", "avc1.64001F", "avc1.4D401F", "avc1.4D4029", "avc1.4D0029", "avc1.42E01E"];
     const hevc = ["hvc1.1.6.L153.B0", "hev1.1.6.L153.B0", "hvc1.1.6.L123.B0", "hev1.1.6.L123.B0", "hvc1.1.6.L93.B0", "hev1.1.6.L93.B0"];
-    // Offer HEVC first when the browser can decode it, so HD can play without
-    // converting. H.264 stays in the list for Light and for tablets that need
-    // the on-demand converter.
-    const all = browserSupportsHevc() ? hevc.concat(h264) : h264;
+    // Tablets and phones reach the cameras through the NAS. Android Chrome can
+    // claim HEVC, then paint a black frame. Ask those browsers for H.264 only
+    // so go2rtc copies H.264 or converts H.265 while someone is watching.
+    // The Pi touch screen stays on localhost and may still use HEVC.
+    const all = (!remoteLiveView() && browserSupportsHevc()) ? hevc.concat(h264) : h264;
     if (typeof MediaSource === "undefined") return h264.join(",");
     return all.filter((codec) => MediaSource.isTypeSupported('video/mp4; codecs="' + codec + '"')).join(",") || h264.join(",");
   }
 
   function liveMp4Url(name) {
-    const video = browserSupportsHevc() ? "h264,h265" : "h264";
+    const video = (!remoteLiveView() && browserSupportsHevc()) ? "h264,h265" : "h264";
     return "/cam/rtc/api/stream.mp4?src=" + encodeURIComponent(name) + "&video=" + encodeURIComponent(video);
   }
 
@@ -2774,9 +2836,11 @@
               sb = ms.addSourceBuffer(msg.value);
               sb.mode = "segments";
               sb.addEventListener("updateend", pump);
+              video.style.display = "block";
+              keepStillVisible(video);
               video.play().catch(() => {});
-              finish();
               pump();
+              waitForVideoPicture(video, isStopped, playerStartMs(session.profile)).then(() => finish()).catch((err) => finish(err));
             } catch (err) { finish(err); }
           }, { once: true });
           return;
@@ -2810,6 +2874,7 @@
         if (settled) return;
         settled = true;
         video.removeEventListener("playing", onPlay);
+        video.removeEventListener("loadeddata", onPlay);
         video.removeEventListener("error", onError);
         if (imgEl) imgEl.removeEventListener("load", onImg);
         if (err) reject(err);
@@ -2819,7 +2884,7 @@
           resolve();
         }
       };
-      const onPlay = () => finish();
+      const onPlay = () => { if (videoHasPicture(video)) finish(); };
       const onError = () => finish(new Error(kind));
       const onImg = () => { if (imgEl && imgEl.naturalWidth) finish(); };
       if (kind === "mjpeg") {
@@ -2832,9 +2897,12 @@
         imgEl.src = url;
       } else {
         video.addEventListener("playing", onPlay);
+        video.addEventListener("loadeddata", onPlay);
         video.addEventListener("error", onError);
         video.srcObject = null;
         video.src = url;
+        video.style.display = "block";
+        keepStillVisible(video);
         video.play().catch(() => {});
       }
       const started = Date.now();
@@ -2879,8 +2947,10 @@
       pc.addTransceiver("video", { direction: "recvonly" });
       pc.ontrack = (ev) => {
         video.srcObject = ev.streams[0];
+        video.style.display = "block";
+        keepStillVisible(video);
         video.play().catch(() => {});
-        finish();
+        waitForVideoPicture(video, isStopped, playerStartMs(session.profile)).then(() => finish()).catch((err) => finish(err));
       };
       watchConnection(pc);
       trackWait = setTimeout(() => {
@@ -2999,7 +3069,7 @@
     if (name === "radar-open") { openRadarMap(); return; }
     if (name === "radar-close") { closeRadarMap(); return; }
     if (name === "radar-range") {
-      state.radarRange = Number(act.dataset.range) || 50;
+      state.radarRange = Number(act.dataset.range) || 5;
       state.radarZoom = 0;
       state.radarMapOffline = false;
       const row = document.querySelector(".radar-ranges");
@@ -3238,7 +3308,7 @@
   scrim.addEventListener("click", closePanel);
   panel.addEventListener("click", (event) => {
     if (event.target.closest("[data-act=close-panel]")) closePanel();
-    if (event.target.closest("[data-act=keyboard]")) window.DalewoodKeyboard.toggle();
+    if (event.target.closest("[data-act=keyboard]") && window.DalewoodKeyboard) window.DalewoodKeyboard.toggle();
     const go = event.target.closest("[data-go]");
     if (go) { show(go.dataset.go); closePanel(); }
   });
@@ -3356,7 +3426,7 @@
     if (state.screenOff) return;
     if (state.route !== "home" && !state.radarOpen) return;
     const q = qs();
-    const extra = state.radarOpen ? ((q ? "&" : "?") + "range=" + encodeURIComponent(state.radarRange || 50)) : "";
+    const extra = state.radarOpen ? ((q ? "&" : "?") + "range=" + encodeURIComponent(state.radarRange || 5)) : "";
     api("/api/radar" + q + extra).then((data) => {
       state.radar = data;
       if (state.route === "home") patchRadarHome();

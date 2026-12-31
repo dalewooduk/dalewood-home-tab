@@ -231,7 +231,17 @@ func streamURL(cam config.Camera, profile string) string {
 		stream = 1
 		custom = cam.RTSPMainPath
 	}
-	return isapi.RTSPURL(cam.Host, cam.Username, cam.Password, cam.RTSPPort, cam.Channel, stream, custom)
+	return rtspLiveSrc(isapi.RTSPURL(cam.Host, cam.Username, cam.Password, cam.RTSPPort, cam.Channel, stream, custom))
+}
+
+// rtspLiveSrc asks go2rtc for video only. Hikvision G.711 audio breaks MP4/MSE
+// playback on some Android browsers, and the live view is muted anyway.
+// go2rtc already pulls RTSP over TCP, which avoids HD packet loss on Wi-Fi.
+func rtspLiveSrc(raw string) string {
+	if raw == "" || strings.Contains(raw, "#") {
+		return raw
+	}
+	return raw + "#media=video"
 }
 
 // Forget drops the remembered address so the next Ensure rebuilds the stream.
@@ -275,7 +285,7 @@ func putStream(ctx context.Context, client *http.Client, base string, cam config
 	} else {
 		profile = "sub"
 	}
-	raw := isapi.RTSPURL(cam.Host, cam.Username, cam.Password, cam.RTSPPort, cam.Channel, stream, custom)
+	raw := rtspLiveSrc(isapi.RTSPURL(cam.Host, cam.Username, cam.Password, cam.RTSPPort, cam.Channel, stream, custom))
 	name := StreamName(cam.ID, profile)
 	q := url.Values{}
 	q.Set("name", name)
@@ -437,6 +447,9 @@ func (m *Manager) yaml(sims []Sim) string {
 			ffmpegBin = abs
 		}
 		fmt.Fprintf(&b, "ffmpeg:\n  bin: %s\n", strconv.Quote(ffmpegBin))
+		// ultrafast keeps a single HD convert cheap on ARM64 NAS CPUs. Idle
+		// streams still do not start ffmpeg.
+		b.WriteString("  h264: \"-codec:v libx264 -g:v 30 -preset:v ultrafast -tune:v zerolatency -profile:v main -level:v 4.1 -pix_fmt:v yuv420p -bf 0\"\n")
 	}
 	if ffmpegErr == nil && len(sims) > 0 {
 		b.WriteString("streams:\n")

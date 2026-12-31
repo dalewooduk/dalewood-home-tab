@@ -1,5 +1,20 @@
-/* On-screen keyboard for the touch display. A real keyboard still types as usual. */
+/* On-screen keyboard for the Pi touch display. A real keyboard still types as usual.
+   Tablets, phones, and other remote browsers already have their own keyboard, so
+   this one stays off there and only the Pi kiosk keeps it. */
 (function () {
+  function deviceHasNativeKeyboard() {
+    const host = String(location.hostname || "").toLowerCase();
+    const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+    const ua = navigator.userAgent || "";
+    if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
+    if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) return true;
+    return !local;
+  }
+
+  if (deviceHasNativeKeyboard()) {
+    document.documentElement.classList.add("native-kb");
+  }
+
   const LETTERS = [
     ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "⌫"],
     ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
@@ -118,6 +133,10 @@
 
   window.DalewoodKeyboard = {
     attach(root) {
+      if (deviceHasNativeKeyboard()) {
+        document.documentElement.classList.add("native-kb");
+        return window.DalewoodKeyboard;
+      }
       if (!root || root.querySelector(":scope > .dw-keyboard")) return window.DalewoodKeyboard;
       const api = keyboard(root);
       window.DalewoodKeyboard.show = api.show;

@@ -60,6 +60,9 @@ func TestEnsureUsesSubStreamAndNotTheSDKPort(t *testing.T) {
 	if !strings.Contains(raw, "rtsp://") || !strings.Contains(raw, ":554/") || !strings.Contains(raw, "/Streaming/Channels/102") {
 		t.Fatalf("sub url %s", raw)
 	}
+	if !strings.Contains(raw, "#media=video") {
+		t.Fatalf("live RTSP should request video only, got %s", raw)
+	}
 	if strings.Contains(raw, ":8000") || strings.Contains(raw, ":80/") {
 		t.Fatalf("wrong port in %s", raw)
 	}
@@ -75,6 +78,9 @@ func TestEnsureUsesSubStreamAndNotTheSDKPort(t *testing.T) {
 	}
 	if !strings.Contains(raw, "/Streaming/Channels/101") || strings.Contains(raw, ":8000") {
 		t.Fatalf("main url %s", raw)
+	}
+	if !strings.Contains(raw, "#media=video") {
+		t.Fatalf("HD RTSP should request video only, got %s", raw)
 	}
 	if haveFFmpeg() && !strings.Contains(got[len(got)-1], "ffmpeg:cam_abc_main") {
 		t.Fatalf("expected on-demand H.264 fallback for HD in %v", got)
@@ -157,6 +163,19 @@ func TestYamlPointsAtFFmpegWhenInstalled(t *testing.T) {
 	raw := m.yaml(nil)
 	if !strings.Contains(raw, "ffmpeg:") || !strings.Contains(raw, "bin:") {
 		t.Fatalf("yaml missing ffmpeg bin:\n%s", raw)
+	}
+	if !strings.Contains(raw, "preset:v ultrafast") || !strings.Contains(raw, "-bf 0") {
+		t.Fatalf("yaml missing ARM-friendly H.264 convert:\n%s", raw)
+	}
+}
+
+func TestRTSPLiveSrcAddsVideoOnlyOnce(t *testing.T) {
+	got := rtspLiveSrc("rtsp://admin:secret@192.168.1.100:554/Streaming/Channels/101")
+	if got != "rtsp://admin:secret@192.168.1.100:554/Streaming/Channels/101#media=video" {
+		t.Fatal(got)
+	}
+	if rtspLiveSrc(got) != got {
+		t.Fatal("must not append a second fragment")
 	}
 }
 

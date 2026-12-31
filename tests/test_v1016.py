@@ -1,4 +1,4 @@
-"""v1.0.16 checks: HD live view on tablets through the NAS Docker port."""
+"""v1.0.17 checks: HD live view on tablets through the NAS Docker port."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ class FakeHdCameraHandler(BaseHTTPRequestHandler):
 class HdLiveSourceTests(unittest.TestCase):
     def test_version_hd_player_ffmpeg_and_proxy_source(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.16")
+        self.assertEqual(version, "1.0.17")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         server = (ROOT / "dashboard" / "server.py").read_text(encoding="utf-8")
@@ -96,7 +96,8 @@ class HdLiveSourceTests(unittest.TestCase):
         self.assertIn("PLAYER_START_MS = 12000", js)
         self.assertIn("function browserSupportsHevc()", js)
         self.assertIn("function liveMp4Url(", js)
-        self.assertIn('browserSupportsHevc() ? "h264,h265" : "h264"', js)
+        self.assertIn("browserSupportsHevc()", js)
+        self.assertIn('(!remoteLiveView() && browserSupportsHevc()) ? "h264,h265" : "h264"', js)
         self.assertIn("hvc1.1.6.L153.B0", js)
         self.assertIn("avc1.640032", js)
         self.assertIn('return state.camQuality === "hd" ? "main" : "sub"', js)
@@ -109,7 +110,7 @@ class HdLiveSourceTests(unittest.TestCase):
         self.assertIn("h264FallbackSrc", relay)
         self.assertIn('return "ffmpeg:" + name + "#video=h264"', relay)
         self.assertIn("haveFFmpeg()", relay)
-        self.assertIn("H.264 only while someone is watching", readme)
+        self.assertIn("converts H.265 only while someone is watching", readme)
         self.assertIn("copies H.264 through", readme)
         self.assertIn("Dalewood Home Tab", readme)
         self.assertNotIn("Dalewood".replace("w", "W"), readme)

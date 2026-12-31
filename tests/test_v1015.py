@@ -1,4 +1,4 @@
-"""v1.0.16 checks: landscape tablet scaling, live camera proxy, full-screen overlay."""
+"""v1.0.17 checks: landscape tablet scaling, live camera proxy, full-screen overlay."""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ class FakeCameraHandler(BaseHTTPRequestHandler):
 class SourceTests(unittest.TestCase):
     def test_version_proxy_and_tablet_scaling_source(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.16")
+        self.assertEqual(version, "1.0.17")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         server = (ROOT / "dashboard" / "server.py").read_text(encoding="utf-8")
@@ -266,8 +266,15 @@ class LiveProxyTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertTrue(any(hit[0] == "POST" and hit[1] == "/api/cameras" for hit in FakeCameraHandler.hits), FakeCameraHandler.hits)
-        listed = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.port}/cam/api/cameras", timeout=5).read().decode())
-        hosts = [item.get("host") for item in listed]
+        listed = []
+        hosts = []
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            listed = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.port}/cam/api/cameras", timeout=5).read().decode())
+            hosts = [item.get("host") for item in listed]
+            if "192.168.1.64" in hosts:
+                break
+            time.sleep(0.1)
         self.assertIn("192.168.1.64", hosts)
         self.assertNotIn("not-a-real-password", json.dumps(listed))
 
