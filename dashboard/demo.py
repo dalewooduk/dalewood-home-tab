@@ -203,6 +203,8 @@ def birds() -> dict:
             {"name": "Blue Tit", "scientificName": "Cyanistes caeruleus", "confidence": 91, "time": "14:37", "place": "Garden feeder", "image": "/assets/bluetit.jpg"},
             {"name": "Blackbird", "scientificName": "Turdus merula", "confidence": 88, "time": "14:10", "place": "Garden feeder", "image": "/assets/blackbird.jpg"},
             {"name": "Wren", "scientificName": "Troglodytes troglodytes", "confidence": 84, "time": "13:48", "place": "Hedge", "image": "/assets/wren.jpg"},
+            {"name": "Barn Owl", "scientificName": "Tyto alba", "confidence": 79, "time": "06:12", "date": "2026-12-12", "place": "Barn", "image": "", "count": 4, "lastHeard": "2026-12-12 06:12"},
+            {"name": "Buzzard", "scientificName": "Buteo buteo", "confidence": 82, "time": "11:05", "date": "2026-12-12", "place": "Moor", "image": "", "count": 7, "lastHeard": "2026-12-12 11:05"},
         ],
         "notifications": [
             {"name": "Robin", "scientificName": "Erithacus rubecula", "confidence": 96, "time": "14:52", "kind": "watched", "title": "Robin heard", "body": "On your watchlist · heard 14:52", "image": "/assets/robin.jpg"},
@@ -211,7 +213,75 @@ def birds() -> dict:
             {"name": "Wren", "scientificName": "Troglodytes troglodytes", "confidence": 84, "time": "13:48", "kind": "back", "title": "Wren is back", "body": "First since 12 Nov · heard 13:48", "image": "/assets/wren.jpg"},
             {"name": "Robin", "scientificName": "Erithacus rubecula", "confidence": 93, "time": "13:21", "kind": "heard", "title": "Robin heard", "body": "Garden feeder", "image": "/assets/robin.jpg"},
             {"name": "Blue Tit", "scientificName": "Cyanistes caeruleus", "confidence": 86, "time": "12:58", "kind": "heard", "title": "Blue Tit heard", "body": "Garden feeder", "image": "/assets/bluetit.jpg"},
+            {"name": "Barn Owl", "scientificName": "Tyto alba", "confidence": 79, "time": "06:12", "kind": "heard", "title": "Barn Owl heard", "body": "Barn · heard 06:12", "image": ""},
+            {"name": "Buzzard", "scientificName": "Buteo buteo", "confidence": 82, "time": "11:05", "kind": "heard", "title": "Buzzard heard", "body": "Moor · heard 11:05", "image": ""},
         ],
+    }
+
+
+def birdy_search(query: str = "") -> dict:
+    from . import birds as birds_mod
+
+    q = birds_mod.normalize_query(query)
+    payload = birds()
+    rows = []
+    for item in payload["birds"] + payload["notifications"]:
+        row = {
+            "name": item.get("name") or "",
+            "scientificName": item.get("scientificName") or "",
+            "confidence": item.get("confidence"),
+            "time": item.get("time") or "",
+            "date": item.get("date") or "2026-12-12",
+            "place": item.get("place") or item.get("body") or "",
+            "image": item.get("image") or "",
+            "fileName": "",
+            "id": "",
+            "audio": "",
+            "count": item.get("count"),
+            "lastHeard": item.get("lastHeard") or ((item.get("date") or "2026-12-12") + " " + (item.get("time") or "")).strip(),
+            "title": item.get("title") or ((item.get("name") or "Bird") + " heard"),
+            "body": item.get("body") or item.get("place") or "",
+        }
+        if birds_mod.matches_query(row, q):
+            rows.append(row)
+    # Keep one row per hearing, newest first, without repeating the same clock time.
+    seen = set()
+    unique = []
+    for row in rows:
+        key = (row["name"], row["time"], row["scientificName"])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(row)
+    counts: dict[str, int] = {}
+    for row in unique:
+        counts[row["name"]] = counts.get(row["name"], 0) + 1
+    for row in unique:
+        if row.get("count") is None:
+            row["count"] = counts.get(row["name"])
+    species = []
+    seen_species = set()
+    for row in unique:
+        if row["name"] in seen_species:
+            continue
+        seen_species.add(row["name"])
+        species.append(
+            {
+                "name": row["name"],
+                "scientificName": row["scientificName"],
+                "count": row.get("count"),
+                "lastHeard": row.get("lastHeard") or "",
+            }
+        )
+    return {
+        "ok": True,
+        "query": q,
+        "results": unique,
+        "species": species,
+        "today": payload["today"],
+        "error": "" if unique else "No demo birds match that search.",
+        "source": "demo",
+        "demo": True,
     }
 
 
@@ -269,6 +339,6 @@ def system() -> dict:
             {"mac": "00:11:22:33:44:66", "name": "Yard speaker", "connected": False, "paired": True},
         ],
         "bluetoothOk": True,
-        "version": "1.0.13",
+        "version": "1.0.14",
         "demo": True,
     }

@@ -58,6 +58,9 @@
     radarZoom: 0,
     radarMapOffline: false,
     birdyFrame: false,
+    birdQuery: "",
+    birdSearch: null,
+    birdPhoto: null,
     spotify: null,
     photos: [],
     photoIndex: 0,
@@ -746,7 +749,7 @@
     const name = (bird && bird.name) || "";
     const src = String((bird && bird.image) || "");
     if (state.demo && src) return img(src, "/assets/robin.jpg", name);
-    if (!/^https?:\/\//i.test(src)) return birdLetter(name);
+    if (!/^https?:\/\//i.test(src) && !src.startsWith("/assets/") && !src.startsWith("/api/birdy/")) return birdLetter(name);
     return `<img src="${esc(src)}" alt="${esc(name)}" onerror="var s=document.createElement('span');s.className='birdmark';s.textContent=(this.alt||'?').slice(0,1);this.replaceWith(s)">`;
   }
 
@@ -1387,7 +1390,7 @@
         <div class="side">
           ${showSpot ? spotifyHomeCard(spot) : ""}
           <section class="glass bird">
-            <div class="ch">${icon("bird", 28)} BirdNET <span class="src">Latest</span></div>
+            <div class="ch">${icon("bird", 28)} Birdy <span class="src">Latest</span></div>
             <div data-home="bird-body">${birdHomeBody()}</div>
           </section>
         </div>
@@ -1759,31 +1762,106 @@
     }));
   }
 
+  function hideKeyboard() {
+    if (window.DalewoodKeyboard && window.DalewoodKeyboard.hide) window.DalewoodKeyboard.hide();
+  }
+
+  function birdySearchHeld() {
+    const input = document.getElementById("birdy-q");
+    return !!(input && (document.activeElement === input || (state.birdQuery || "").trim() || state.birdPhoto));
+  }
+
   function birdFeedHtml() {
     const notes = birdNotes();
     if (!notes.length) return `<p class="empty">${esc((state.birds && state.birds.error) || "Waiting for Birdy notifications.")}</p>`;
     return notes.map((note) => `<div class="note">${birdPhoto(note)}<div><div class="nm">${esc(note.name)}</div><div class="bd">${esc(note.title || note.body || "")}</div></div><div class="tm">${esc(note.time || "")}${note.confidence != null ? "<br>" + note.confidence + "%" : ""}</div></div>`).join("");
   }
 
+  function birdWhen(row) {
+    return [row.date, row.time].filter(Boolean).join(" · ");
+  }
+
+  function birdResultHtml(row) {
+    const sci = row.scientificName ? `<div class="sci">${esc(row.scientificName)}</div>` : "";
+    const conf = row.confidence == null ? "" : row.confidence + "%";
+    const heard = row.lastHeard ? "Last heard " + row.lastHeard : "";
+    const count = row.count == null ? "" : row.count + (row.count === 1 ? " detection" : " detections");
+    const meta = [heard, count].filter(Boolean).join(" · ");
+    const photo = birdPhoto(row);
+    const viewBtn = row.image ? `<button class="ghost birdyview" type="button" data-act="view-bird" data-image="${esc(row.image)}" data-name="${esc(row.name || "Bird")}">View</button>` : "";
+    const playBtn = row.audio ? `<button class="ghost birdyplay" type="button" data-act="play-bird" data-audio="${esc(row.audio)}">Play clip</button>` : "";
+    return `<div class="note birdyhit">${photo}<div class="who"><div class="nm">${esc(row.name || "Bird")}</div>${sci}<div class="bd">${esc(meta || row.title || row.body || row.place || "")}</div></div><div class="tm">${esc(birdWhen(row))}${conf ? "<br>" + esc(conf) : ""}</div><div class="acts">${viewBtn}${playBtn}</div></div>`;
+  }
+
+  function birdSearchHtml() {
+    const payload = state.birdSearch;
+    const rows = (payload && payload.results) || [];
+    if (!payload) return `<p class="empty">Looking up birds…</p>`;
+    if (!rows.length) return `<p class="empty">${esc(payload.error || ((state.birdQuery || "").trim() ? "No birds match that search." : ((state.birds && state.birds.error) || "Waiting for Birdy notifications.")))}</p>`;
+    return rows.map(birdResultHtml).join("");
+  }
+
+  function paintBirdSearch() {
+    const box = document.querySelector("#view .birdy-results");
+    if (!box) return;
+    const title = box.querySelector(".ch");
+    const label = (state.birdQuery || "").trim() ? "Search results" : "Recent detections";
+    if (title) title.textContent = label;
+    const body = box.querySelector(".birdyhits");
+    if (body) body.innerHTML = birdSearchHtml();
+    refreshScrollHelp();
+  }
+
+  function loadBirdySearch(query) {
+    const q = String(query || "");
+    state.birdQuery = q;
+    const extra = (qs() ? "&" : "?") + "q=" + encodeURIComponent(q);
+    api("/api/birdy/search" + qs() + extra).then((data) => {
+      if (state.route !== "birds" || state.birdyFrame) return;
+      if ((state.birdQuery || "") !== q) return;
+      state.birdSearch = data;
+      paintBirdSearch();
+    }).catch((err) => {
+      if (state.route !== "birds" || state.birdyFrame) return;
+      state.birdSearch = { ok: false, results: [], error: err.message || "Birdy search did not answer." };
+      paintBirdSearch();
+    });
+  }
+
+  let birdSearchTimer = 0;
+  function queueBirdySearch(query) {
+    state.birdQuery = query;
+    clearTimeout(birdSearchTimer);
+    birdSearchTimer = setTimeout(() => loadBirdySearch(query), 220);
+  }
+
   function renderBirds() {
     const url = (state.config && state.config.birdnet && state.config.birdnet.url) || "";
-    const list = (state.birds && state.birds.birds) || [];
     view.className = "";
-    if (!state.demo && url && state.birdyFrame) {
-      view.innerHTML = `<div class="framewrap"><iframe title="BirdNET" src="${esc(url)}" allow="autoplay"></iframe></div>`;
+    if (state.birdyFrame && (state.demo || url)) {
+      const frame = state.demo
+        ? `<div class="frame-fallback glass"><h2>Birdy</h2><p>This preview stands in for the Birdy app. On the farm screen this opens the Birdy page.</p></div>`
+        : `<iframe title="Birdy" src="${esc(url)}" allow="autoplay"></iframe>`;
+      view.innerHTML = `<div class="framewrap">${frame}<button class="birdy-back primary" type="button" data-act="close-birdy">Back to Birdy Search</button></div>`;
       return;
     }
-    const latest = list[0];
-    view.innerHTML = `<div class="page">${pageHead("BirdNET", state.demo ? "Latest birds · preview" : "Birdy notifications")}
-      <div class="birdpage">
-        <section class="glass" style="padding:22px">${latest ? `<div class="hero">${birdPhoto(latest)}<div class="shade"></div><div class="c">${latest.confidence == null ? "" : latest.confidence + "%"}</div><div class="t"><div class="n">${esc(latest.name)}</div><div class="s">${esc(latest.time)} · ${latest.confidence == null ? "" : latest.confidence + "%"}</div></div></div>` : `<p class="empty">${esc((state.birds && state.birds.error) || "Waiting for Birdy.")}</p>`}
-          <p class="hint">${state.birds && state.birds.today != null ? state.birds.today + " detections today. The feed updates on its own." : "The feed updates on its own."}</p>
-          ${url && !state.demo ? `<button class="ghost openbirdy" type="button" data-act="open-birdy">Open Birdy</button>` : ""}
-        </section>
-        <section class="glass birdlist birdfeed"><div class="ch">Notifications</div>
-          ${birdFeedHtml()}
-        </section>
-      </div></div>`;
+    const today = state.birds && state.birds.today;
+    view.innerHTML = `<div class="page birdyland">${pageHead("Birdy", state.demo ? "Search birds · preview" : "Search detections")}
+      <div class="birdybar glass">
+        <label class="birdysearch">Search birds
+          <input id="birdy-q" name="q" type="search" value="${esc(state.birdQuery || "")}" placeholder="Robin, Barn Owl, Tyto alba" autocomplete="off" enterkeyhint="search">
+        </label>
+        <button class="ghost birdyclear" type="button" data-act="clear-birdy">Clear</button>
+        <button class="primary openbirdy" type="button" data-act="open-birdy">Open Birdy App</button>
+      </div>
+      <p class="hint birdyhint">${today != null ? today + " detections today. Search by common name or scientific name." : "Search by common name or scientific name. Recent detections show while the box is empty."}</p>
+      <section class="glass birdlist birdfeed birdy-results"><div class="ch">${(state.birdQuery || "").trim() ? "Search results" : "Recent detections"}</div>
+        <div class="birdyhits">${birdSearchHtml()}</div>
+      </section>
+      <audio id="birdy-audio" preload="none"></audio>
+      ${state.birdPhoto ? `<div class="birdy-photo glass"><img src="${esc(state.birdPhoto.image)}" alt="${esc(state.birdPhoto.name)}"><button class="primary" type="button" data-act="close-bird-photo">Close</button></div>` : ""}
+    </div>`;
+    loadBirdySearch(state.birdQuery || "");
   }
 
   function field(label, name, value, type, wide) {
@@ -1839,7 +1917,7 @@
             ${field("Folder on this Pi", "localDir", drive.localDir || "")}
             ${field("Seconds each photo stays on screen", "slideSeconds", slideSeconds(), "number")}
           </div>`)}
-        ${card("BirdNET", "BirdNET shows the latest bird and Birdy notifications. Open Birdy from that page if you want the full Birdy dashboard.", `
+        ${card("Birdy", "Birdy opens a search screen for recent detections. Open Birdy App from that page if you want the full Birdy dashboard.", `
           <div class="fields">
             ${field("BirdNET address", "birdUrl", (cfg.birdnet || {}).url, "text", true)}
           </div>`)}
@@ -1949,10 +2027,10 @@
     if (current.id === "cameras") body = `<h2>Cameras</h2><p class="hint">The yard, lower barn and cattle shed are already listed. Type the password you use on each camera’s own web page.</p>${camFields(state.config.cameras || [])}`;
     if (current.id === "photos") body = `<h2>Photos for the slideshow</h2><p class="hint">Share a Google Drive folder so anyone with the link can view it, and paste the link. The slideshow starts when the screen has been quiet.</p>${field("Drive folder link", "driveFolder", "", "text", true)}`;
     if (current.id === "birds") body = featureOn("eufy")
-      ? `<h2>BirdNET and Eufy</h2><p class="hint">BirdNET opens the Birdy page on the bird computer. Eufy opens Eufy’s website. The menu stays on the left of both.</p>
+      ? `<h2>Birdy and Eufy</h2><p class="hint">Birdy opens a search screen first. Open Birdy App from that page for the full Birdy dashboard. Eufy opens Eufy’s website. The menu stays on the left of both.</p>
       ${field("BirdNET address", "birdUrl", (state.config.birdnet || {}).url, "text", true)}
       ${field("Eufy website", "eufyUrl", (state.config.eufy || {}).url, "text", true)}`
-      : `<h2>BirdNET</h2><p class="hint">BirdNET opens the Birdy page on the bird computer. The menu stays on the left.</p>
+      : `<h2>Birdy</h2><p class="hint">Birdy opens a search screen first. Open Birdy App from that page for the full Birdy dashboard. The menu stays on the left.</p>
       ${field("BirdNET address", "birdUrl", (state.config.birdnet || {}).url, "text", true)}`;
     if (current.id === "screen") body = `<h2>Screen</h2><p class="hint">The slideshow starts after 2 minutes with nobody touching the screen. Each photo stays for 3 minutes. From 10:00 to 21:00 the display switches off after 30 minutes. From 21:00 to 10:00 it switches off after 5 minutes. Type 0 to leave a step on. ${featureOn("eufy") ? "Cameras and Eufy stay lit." : "Cameras stay lit."}</p>
       ${field("Brightness", "brightness", (state.config.display || {}).brightness, "number")}
@@ -2088,7 +2166,12 @@
       clearPreviewTimers();
       state.previewBusy = false;
     }
-    if (state.route === "birds" && next !== "birds") state.birdyFrame = false;
+    if (state.route === "birds" && next !== "birds") {
+      state.birdyFrame = false;
+      state.birdPhoto = null;
+      const clip = document.getElementById("birdy-audio");
+      if (clip) clip.pause();
+    }
     if (state.route && state.route !== next && (state.route === "eufy" || state.route === "birds")) unloadHeavy();
     if (next !== "weather") closeGraph();
     if (next !== "home") closeRadarMap();
@@ -2773,7 +2856,36 @@
       paintRadarMap();
       return;
     }
-    if (name === "open-birdy") { state.birdyFrame = true; state.force = true; applyRoute(); return; }
+    if (name === "open-birdy") { hideKeyboard(); state.birdyFrame = true; state.birdPhoto = null; state.force = true; applyRoute(); return; }
+    if (name === "close-birdy") { hideKeyboard(); state.birdyFrame = false; state.force = true; applyRoute(); return; }
+    if (name === "clear-birdy") {
+      hideKeyboard();
+      state.birdQuery = "";
+      const input = document.getElementById("birdy-q");
+      if (input) {
+        input.value = "";
+        input.blur();
+      }
+      loadBirdySearch("");
+      return;
+    }
+    if (name === "play-bird") {
+      hideKeyboard();
+      const clip = document.getElementById("birdy-audio");
+      const src = act.dataset.audio || "";
+      if (!clip || !src) return;
+      if (clip.getAttribute("src") !== src) clip.setAttribute("src", src);
+      clip.play().catch(() => toast("That clip could not be played."));
+      return;
+    }
+    if (name === "view-bird") {
+      hideKeyboard();
+      state.birdPhoto = { image: act.dataset.image || "", name: act.dataset.name || "Bird" };
+      state.force = true;
+      applyRoute();
+      return;
+    }
+    if (name === "close-bird-photo") { hideKeyboard(); state.birdPhoto = null; state.force = true; applyRoute(); return; }
     if (name === "spot") spotifyCommand(act.dataset.cmd);
     if (name === "preset") {
       const cam = selectedCamera();
@@ -2917,6 +3029,7 @@
       clearTimeout(volumeTimer);
       volumeTimer = setTimeout(() => spotifyCommand("seek", ms), 300);
     }
+    if (event.target.id === "birdy-q") queueBirdySearch(event.target.value);
   }
 
   document.addEventListener("pointermove", noteActivity, true);
@@ -3054,7 +3167,7 @@
       if (state.route === "home") patchHome();
       else if (state.route === "screensaver") patchSaver();
       else if (!STABLE.has(state.route)) { state.force = true; applyRoute(); }
-      else if (state.route === "birds" && !document.querySelector("#view iframe")) { state.force = true; applyRoute(); }
+      else if (state.route === "birds" && !document.querySelector("#view iframe") && !birdySearchHeld()) { state.force = true; applyRoute(); }
       else if (state.route === "weather" && state.graphMetric) openGraph(state.graphMetric);
     }).catch(() => {});
   }, REFRESH_MS);
@@ -3068,9 +3181,9 @@
       state.birds = data;
       paintPanel();
       if (state.route === "home") patchHome();
-      else if (state.route === "birds" && !document.querySelector("#view iframe")) {
-        state.force = true;
-        applyRoute();
+      else if (state.route === "birds" && !document.querySelector("#view iframe") && !birdySearchHeld()) {
+        if ((state.birdQuery || "").trim()) loadBirdySearch(state.birdQuery);
+        else { state.force = true; applyRoute(); }
       }
     }).catch(() => {});
   }, BIRD_MS);
