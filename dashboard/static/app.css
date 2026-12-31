@@ -552,3 +552,23 @@ html.compact.phone .birdy-results{padding-right:52px}
 @media (max-width:699px){
   html.compact .birdybar .openbirdy{flex:1 1 100%}
 }
+
+/* Portrait phones still use the compact camera page. Full screen must fill
+   the viewport; the 42vh preview height would otherwise leave a short picture
+   and push the PTZ pad up over Exit. Landscape tablets use the scaled
+   1920x1200 canvas, so these rules do not apply there or on the Pi. */
+html.compact body.cam-expanded #view{overflow:hidden}
+html.compact body.cam-expanded #view .page{position:absolute;inset:0;height:100%;min-height:0;padding:0 0 0 48px}
+html.compact body.cam-expanded #view .campage{display:block;height:100%}
+html.compact body.cam-expanded .stagecam,
+html.compact body.cam-expanded .cam-picture{
+  position:absolute;inset:0;width:100%;height:100%;min-height:0;border-radius:0}
+html.compact body.cam-expanded .stagecam .cap{left:12px;bottom:12px;font-size:18px;max-width:58%}
+html.compact body.cam-expanded .quality-float{left:12px;top:10px;width:200px}
+html.compact body.cam-expanded .quality-float button{min-height:44px}
+html.compact body.cam-expanded .daynight-float{left:12px;right:auto;top:62px;bottom:auto;transform:none}
+html.compact body.cam-expanded .daynight-float button{min-width:72px;min-height:44px;font-size:16px}
+html.compact body.cam-expanded .fs-controls{right:12px;bottom:12px;top:auto;gap:8px}
+html.compact body.cam-expanded .fs-pad{grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:6px}
+html.compact body.cam-expanded .fs-zoom button{width:56px;height:56px;font-size:28px}
+html.compact #fs-exit{top:10px;right:10px;z-index:40030}

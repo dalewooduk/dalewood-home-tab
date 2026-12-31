@@ -369,6 +369,16 @@ class BirdySearchServerTests(unittest.TestCase):
                     page.set_viewport_size({"width": width, "height": height})
                     page.goto(f"http://127.0.0.1:{self.port}/?demo=1#birds", wait_until="domcontentloaded")
                     page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                    page.wait_for_function(
+                        """() => {
+                            const stage = document.getElementById('stage');
+                            if (!stage) return false;
+                            const compact = document.documentElement.classList.contains('compact');
+                            if (compact) return Math.abs(stage.getBoundingClientRect().width - window.innerWidth) <= 2;
+                            const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1200);
+                            return stage.style.width === '1920px' && Math.abs(parseFloat(stage.style.zoom) - scale) < 0.02;
+                        }"""
+                    )
                     page.wait_for_selector("#birdy-q")
                     page.wait_for_selector(".birdyhit")
                     info = page.evaluate(
@@ -380,11 +390,16 @@ class BirdySearchServerTests(unittest.TestCase):
                             title: document.querySelector('.pagehead h1').textContent,
                         })"""
                     )
-                    self.assertTrue(info["compact"], (width, height, info))
+                    landscape_tablet = width > height and width >= 800 and height >= 480
+                    if landscape_tablet:
+                        self.assertFalse(info["compact"], (width, height, info))
+                    else:
+                        self.assertTrue(info["compact"], (width, height, info))
                     self.assertFalse(info["overflowX"], (width, height, info))
                     self.assertEqual(info["title"], "Birdy")
-                    self.assertGreaterEqual(info["searchH"], 44, (width, height, info))
-                    self.assertGreaterEqual(info["openH"], 44, (width, height, info))
+                    min_tap = 28 if landscape_tablet else 44
+                    self.assertGreaterEqual(info["searchH"], min_tap, (width, height, info))
+                    self.assertGreaterEqual(info["openH"], min_tap, (width, height, info))
                     page.fill("#birdy-q", "Tyto alba")
                     page.wait_for_function("() => { const text = document.querySelector('.birdyhits').innerText; return text.includes('Barn Owl') && !text.includes('Robin'); }")
                     page.locator("[data-act=clear-birdy]").click()
@@ -392,7 +407,7 @@ class BirdySearchServerTests(unittest.TestCase):
                     page.locator("button.openbirdy").click()
                     page.wait_for_selector("[data-act=close-birdy]")
                     back = page.locator("[data-act=close-birdy]").bounding_box()
-                    self.assertGreaterEqual(back["height"], 44, (width, height, back))
+                    self.assertGreaterEqual(back["height"], min_tap, (width, height, back))
                     page.locator("[data-act=close-birdy]").click()
                     page.wait_for_selector("#birdy-q")
             finally:

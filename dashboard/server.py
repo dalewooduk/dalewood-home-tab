@@ -8,6 +8,7 @@ settings file.
 from __future__ import annotations
 
 import gc
+import http.client
 import json
 import mimetypes
 import os
@@ -932,6 +933,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Upgrade", "").lower() == "websocket":
             self._proxy_websocket()
             return
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/cam/rtc/"):
+            self._proxy_camera_stream()
+            return
         upstream = CAMERA_ORIGIN.rstrip("/") + self.path[len("/cam") :]
         length = int(self.headers.get("Content-Length") or 0)
         data = self.rfile.read(length) if length else None
@@ -976,6 +981,69 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(message)
 
+    def _clear_socket_timeout(self) -> None:
+        try:
+            self.connection.settimeout(None)
+        except OSError:
+            pass
+
+    def _proxy_camera_stream(self) -> None:
+        """Pass live go2rtc responses through without buffering the whole body.
+
+        MSE fallbacks such as stream.mp4 and stream.mjpeg stay open for as long
+        as the tablet is watching. urllib would wait for the end of the body.
+        """
+        parsed = urllib.parse.urlsplit(CAMERA_ORIGIN)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 80
+        path = self.path[len("/cam") :]
+        length = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(length) if length else None
+        headers = {}
+        if self.headers.get("Content-Type"):
+            headers["Content-Type"] = self.headers["Content-Type"]
+        if self.headers.get("Accept"):
+            headers["Accept"] = self.headers["Accept"]
+        try:
+            conn = http.client.HTTPConnection(host, port, timeout=30)
+            conn.request(self.command, path, body=data, headers=headers)
+            res = conn.getresponse()
+        except Exception:
+            message = json.dumps({"error": "The camera program is not running yet. It starts with the dashboard."}).encode()
+            self.send_response(502)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(message)))
+            self.end_headers()
+            self.wfile.write(message)
+            return
+        self._clear_socket_timeout()
+        try:
+            if conn.sock:
+                conn.sock.settimeout(None)
+        except OSError:
+            pass
+        self.send_response(res.status)
+        ctype = res.getheader("Content-Type")
+        if ctype:
+            self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            while True:
+                chunk = res.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                try:
+                    self.wfile.flush()
+                except Exception:
+                    break
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout):
+            pass
+        finally:
+            conn.close()
+
     def _proxy_websocket(self) -> None:
         parsed = urllib.parse.urlsplit(CAMERA_ORIGIN)
         host = parsed.hostname or "127.0.0.1"
@@ -987,7 +1055,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(502, {"error": "The camera program is not running yet."})
             return
         lines = [f"GET {path} HTTP/1.1", f"Host: {host}:{port}"]
-        for key in ("Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Origin"):
+        for key in (
+            "Upgrade",
+            "Connection",
+            "Sec-WebSocket-Key",
+            "Sec-WebSocket-Version",
+            "Sec-WebSocket-Protocol",
+            "Sec-WebSocket-Extensions",
+            "Origin",
+        ):
             value = self.headers.get(key)
             if value:
                 lines.append(f"{key}: {value}")
@@ -998,6 +1074,7 @@ class Handler(BaseHTTPRequestHandler):
             if not chunk:
                 break
             header += chunk
+        self._clear_socket_timeout()
         self.connection.sendall(header)
         client = self.connection
         client.setblocking(False)
@@ -1005,7 +1082,7 @@ class Handler(BaseHTTPRequestHandler):
         sockets = [client, upstream]
         try:
             while True:
-                readable, _, _ = select.select(sockets, [], [], 60)
+                readable, _, _ = select.select(sockets, [], [], 120)
                 if not readable:
                     break
                 for sock in readable:

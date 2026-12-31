@@ -166,17 +166,43 @@
   let timeoutPeriod = "";
   const radarTileImages = {};
 
+  function viewportSize() {
+    // Android tablets often report a layout viewport that is taller than the
+    // visible area once the browser chrome is showing. visualViewport matches
+    // what is actually on screen. The 1920x1200 Pi keeps innerWidth/innerHeight.
+    if (window.innerWidth >= 1920 && window.innerHeight >= 1200) {
+      return { width: window.innerWidth, height: window.innerHeight };
+    }
+    const view = window.visualViewport;
+    if (view && view.width && view.height) {
+      // visualViewport can lag behind a rotation or Playwright resize. Never
+      // trust a visual size that is larger than the layout viewport.
+      return {
+        width: Math.round(Math.min(window.innerWidth, view.width)),
+        height: Math.round(Math.min(window.innerHeight, view.height)),
+      };
+    }
+    return { width: window.innerWidth, height: window.innerHeight };
+  }
+
   function usePiStage() {
-    // Keep the 1920x1200 canvas on the Pi, laptops, and the 1366x768 checks.
-    // Smaller tablets and phones use a fluid layout instead of tiny scaled buttons.
-    return window.innerWidth >= 1366 && window.innerHeight >= 768;
+    // The Pi panel is 1920x1200 and must stay on that canvas at zoom 1.
+    // Laptops that already used the canvas keep it. Landscape tablets smaller
+    // than the Pi scale the same 1920x1200 layout so Home still shows Weather,
+    // all three cameras and Flight Radar. Phones keep the compact layout.
+    const size = viewportSize();
+    if (size.width >= 1920 && size.height >= 1200) return true;
+    if (size.width >= 1366 && size.height >= 768) return true;
+    if (size.width > size.height && size.width >= 800 && size.height >= 480) return true;
+    return false;
   }
 
   function fit() {
     const root = document.documentElement;
+    const size = viewportSize();
     if (!usePiStage()) {
       root.classList.add("compact");
-      root.classList.toggle("phone", window.innerWidth < 700 || (window.innerHeight < 520 && window.innerWidth < 960));
+      root.classList.toggle("phone", size.width < 700 || (size.height < 520 && size.width < 960));
       root.classList.toggle("tablet", !root.classList.contains("phone"));
       stage.style.zoom = "1";
       stage.style.transform = "none";
@@ -191,14 +217,14 @@
     stage.style.width = "1920px";
     stage.style.height = "1200px";
     // zoom, not transform: a scaled stage blocks touch scrolling in Chromium.
-    const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1200);
+    const scale = Math.min(size.width / 1920, size.height / 1200);
     stage.style.zoom = String(scale);
     stage.style.transform = "none";
     refreshScrollHelp();
     const width = 1920 * scale;
     const height = 1200 * scale;
-    stage.style.left = Math.max(0, (window.innerWidth - width) / 2) + "px";
-    stage.style.top = Math.max(0, (window.innerHeight - height) / 2) + "px";
+    stage.style.left = Math.max(0, (size.width - width) / 2) + "px";
+    stage.style.top = Math.max(0, (size.height - height) / 2) + "px";
   }
 
   let hideTimer = 0;
@@ -2160,7 +2186,7 @@
     const next = currentRoute();
     if (state.route === "cameras" && next !== "cameras") {
       stopPlayers();
-      document.body.classList.remove("cam-expanded");
+      toggleCamExpand(false);
     }
     if (state.route === "home" && next !== "home") {
       clearPreviewTimers();
@@ -2419,6 +2445,7 @@
       pc: null,
       ws: null,
       mse: false,
+      mjpeg: false,
       timers: [],
       stallTimer: 0,
       reconnectTimer: 0,
@@ -2456,6 +2483,7 @@
         session.ws = null;
       }
       session.mse = false;
+      session.mjpeg = false;
       try { video.pause(); } catch (err) { /* already gone */ }
       const src = video.srcObject;
       if (src && src.getTracks) src.getTracks().forEach((track) => { try { track.stop(); } catch (err) { /* ignore */ } });
@@ -2534,7 +2562,7 @@
     }
     async function checkStall() {
       if (session.stopped || session.reconnectTimer) return;
-      if (!session.pc && !session.mse) return;
+      if (!session.pc && !session.mse && !session.mjpeg) return;
       const pc = session.pc;
       const now = Date.now();
       const current = Number(video.currentTime) || 0;
@@ -2552,6 +2580,17 @@
         } catch (err) { /* stats are optional */ }
       }
       if (session.stopped || session.pc !== pc) return;
+      if (session.mjpeg) {
+        const imgEl = video.parentElement && video.parentElement.querySelector("img");
+        if (imgEl && imgEl.naturalWidth) {
+          session.lastAdvance = now;
+          session.backoff = 0;
+        } else if (now - session.lastAdvance >= PLAYER_STALL_MS) {
+          session.lastAdvance = now;
+          scheduleReconnect();
+        }
+        return;
+      }
       const advanced = current > session.lastTime + 0.05 || frames > session.lastFrames || bytes > session.lastBytes;
       if (advanced) {
         session.lastTime = current;
@@ -2580,25 +2619,45 @@
             await playMSE(video, info.name, session, stopped);
           } catch (mseErr) {
             if (stopped()) return;
-            await playWebRTC(video, info.name, session, watchConnection, stopped);
+            try {
+              await playHttpStream(video, info.name, session, stopped, "mp4");
+            } catch (mp4Err) {
+              if (stopped()) return;
+              try {
+                await playHttpStream(video, info.name, session, stopped, "mjpeg");
+              } catch (mjpegErr) {
+                if (stopped()) return;
+                await playWebRTC(video, info.name, session, watchConnection, stopped);
+              }
+            }
           }
         } else {
           try {
             await playWebRTC(video, info.name, session, watchConnection, stopped);
           } catch (webErr) {
             if (stopped()) return;
-            await playMSE(video, info.name, session, stopped);
+            try {
+              await playMSE(video, info.name, session, stopped);
+            } catch (mseErr) {
+              if (stopped()) return;
+              await playHttpStream(video, info.name, session, stopped, "mp4");
+            }
           }
         }
         if (session.stopped || gen !== session.gen) {
           closePeer();
           return;
         }
-        video.style.display = "block";
         const imgEl = video.parentElement && video.parentElement.querySelector("img");
-        if (imgEl) {
-          imgEl.style.display = "none";
-          imgEl.removeAttribute("src");
+        if (session.mjpeg) {
+          video.style.display = "none";
+          if (imgEl) imgEl.style.display = "";
+        } else {
+          video.style.display = "block";
+          if (imgEl) {
+            imgEl.style.display = "none";
+            imgEl.removeAttribute("src");
+          }
         }
         session.lastAdvance = Date.now();
         session.lastTime = Number(video.currentTime) || 0;
@@ -2697,6 +2756,69 @@
         }
       }
       setTimeout(() => { if (!settled && !isStopped()) finish(new Error("mse timeout")); }, 8000);
+    });
+  }
+
+  function playHttpStream(video, name, session, isStopped, kind) {
+    return new Promise((resolve, reject) => {
+      const path = kind === "mjpeg" ? "/api/stream.mjpeg" : "/api/stream.mp4";
+      const url = "/cam/rtc" + path + "?src=" + encodeURIComponent(name);
+      let settled = false;
+      const imgEl = video.parentElement && video.parentElement.querySelector("img");
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        video.removeEventListener("playing", onPlay);
+        video.removeEventListener("error", onError);
+        if (imgEl) imgEl.removeEventListener("load", onImg);
+        if (err) reject(err);
+        else {
+          if (kind === "mjpeg") session.mjpeg = true;
+          else session.mse = true;
+          resolve();
+        }
+      };
+      const onPlay = () => finish();
+      const onError = () => finish(new Error(kind));
+      const onImg = () => { if (imgEl && imgEl.naturalWidth) finish(); };
+      if (kind === "mjpeg") {
+        if (!imgEl) {
+          reject(new Error("mjpeg"));
+          return;
+        }
+        imgEl.addEventListener("load", onImg);
+        imgEl.style.display = "";
+        imgEl.src = url;
+      } else {
+        video.addEventListener("playing", onPlay);
+        video.addEventListener("error", onError);
+        video.srcObject = null;
+        video.src = url;
+        video.play().catch(() => {});
+      }
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (isStopped()) {
+          clearInterval(timer);
+          finish(new Error("stopped"));
+          return;
+        }
+        if (kind === "mjpeg") {
+          if (imgEl && imgEl.naturalWidth) {
+            clearInterval(timer);
+            finish();
+            return;
+          }
+        } else if (video.readyState >= 2 && video.videoWidth) {
+          clearInterval(timer);
+          finish();
+          return;
+        }
+        if (Date.now() - started > 8000) {
+          clearInterval(timer);
+          finish(new Error(kind + " timeout"));
+        }
+      }, 200);
     });
   }
 
@@ -3132,6 +3254,7 @@
   }
 
   window.addEventListener("hashchange", () => {
+    fit();
     const previous = state.route;
     state.force = true;
     if (currentRoute() === "home" && previous !== "home") {
@@ -3149,6 +3272,7 @@
     if (!state.screenOff) armIdle(true);
   });
   window.addEventListener("resize", fit);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
   window.addEventListener("message", (event) => {
     if (event.data && event.data.type === "dalewood-activity") noteActivity({ type: "pointermove", pointerType: "mouse", movementX: 1, movementY: 1 });
   });
