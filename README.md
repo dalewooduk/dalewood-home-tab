@@ -43,6 +43,37 @@ The dashboard opens by itself after that, including after a power cut.
 
 This is written for Raspberry Pi OS Bookworm. A newer Raspberry Pi OS called Trixie works too. It is only for a Raspberry Pi 5, 64-bit.
 
+## Running on a NAS with Docker (UGREEN / ARM64)
+
+The same dashboard can run 24/7 on a home NAS, including a UGREEN NASync DH2300, next to Frigate. The Pi install above is unchanged.
+
+On the NAS, with Docker already installed:
+
+```bash
+mkdir -p /volume1/docker/dalewood-home-tab
+cd /volume1/docker/dalewood-home-tab
+git clone https://github.com/dalewooduk/dalewood-home-tab.git .
+docker compose up -d --build
+```
+
+If the NAS has no Git, copy this project folder onto it and run `docker compose up -d --build` in that folder.
+
+Then open `http://<nas-ip>:8090` from a computer, tablet or phone on the home Wi-Fi. Type the camera passwords and weather keys in **Settings**. Those files stay in the `config` folder next to `docker-compose.yml`. Rebuilding the container does not wipe them.
+
+Only port **8090** is published. Camera pictures, live view and pan/tilt all go through that port, so Frigate can keep `8971` and `8554`.
+
+To update later:
+
+```bash
+cd /volume1/docker/dalewood-home-tab
+git pull
+docker compose up -d --build
+```
+
+**Away from home.** Install Tailscale on the NAS and on the phone. Leave Tailscale connected, then open `http://<nas-tailscale-ip>:8090`. The same pages, still pictures and live cameras work over Tailscale. Add the page to the home screen in Chrome for a full-screen window.
+
+On a tablet or phone the layout rearranges so Home, Weather, Flight Radar, Cameras, BirdNET and Settings stay usable. The Pi touch display still uses the original 1920×1200 landscape screen.
+
 ## First time on the screen
 
 The first screen is a short setup. You can skip any step and fill it in later under **Settings**. Everything you type stays on this Pi. It is not uploaded with the dashboard.

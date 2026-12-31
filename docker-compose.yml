@@ -1,0 +1,16 @@
+services:
+  dalewood:
+    build: .
+    image: dalewood-home-tab:local
+    container_name: dalewood-home-tab
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      TZ: Europe/London
+      DALEWOOD_HOST: "0.0.0.0"
+      DALEWOOD_PORT: "8090"
+      DALEWOOD_CONFIG: /config/config.json
+      DALEWOOD_DOCKER: "1"
+    volumes:
+      - ./config:/config
