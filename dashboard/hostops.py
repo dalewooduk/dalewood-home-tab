@@ -26,6 +26,31 @@ def which(name: str) -> str | None:
     return shutil.which(name)
 
 
+def docker_mode() -> bool:
+    """True when this copy is running in Docker on a NAS or other computer."""
+    flag = os.environ.get("DALEWOOD_DOCKER", "").strip().lower()
+    if flag in {"1", "true", "yes", "on"}:
+        return True
+    if flag in {"0", "false", "no", "off"}:
+        return False
+    return Path("/.dockerenv").is_file()
+
+
+def listen_host() -> str:
+    """Bind address. The Pi stays on localhost. Docker sets 0.0.0.0."""
+    raw = (os.environ.get("DALEWOOD_HOST") or os.environ.get("HOST") or "").strip()
+    if raw:
+        return raw
+    if docker_mode():
+        return "0.0.0.0"
+    return "127.0.0.1"
+
+
+def pi_hardware() -> bool:
+    """Brightness, Wi-Fi join, Bluetooth speakers and systemd updates belong on the Pi."""
+    return not docker_mode()
+
+
 def wifi_status() -> dict:
     ip = ""
     try:
@@ -379,6 +404,8 @@ def start_detached_update() -> str:
     if fake:
         Path(fake).write_text("started", encoding="utf-8")
         return "Updating. The screen will reload."
+    if docker_mode():
+        raise RuntimeError("On the NAS, pull a new Docker image to update. Settings in the config folder are kept.")
     if not which("sudo") or not which("systemctl"):
         raise RuntimeError("Update now works on the Pi. From another computer you can run: dalewood-home-tab update")
     proc = _run(["sudo", "-n", "systemctl", "start", "--no-block", "dalewood-update.service"], timeout=8)

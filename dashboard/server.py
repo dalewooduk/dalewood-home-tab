@@ -1,6 +1,8 @@
 """The local website the touch screen (and a mouse) talks to.
 
-It only listens on this Pi. Keys and passwords stay in the settings file.
+On the Pi it listens on this machine only. In Docker it can listen on every
+interface so a tablet or phone can open it. Keys and passwords stay in the
+settings file.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from .configstore import Store, config_path_from_env
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = Path(__file__).resolve().parent / "static"
 CAMERA_ORIGIN = os.environ.get("DALEWOOD_CAMERAS", "http://127.0.0.1:8787")
+GO2RTC_ORIGIN = os.environ.get("DALEWOOD_GO2RTC", "http://127.0.0.1:1984")
 
 _store: Store
 _weather = weather.WeatherCache()
@@ -117,20 +120,25 @@ def main() -> None:
     _photo_cache = path.parent / "photos"
     maptiles.set_cache_dir(path.parent / "map-tiles")
     port = int(os.environ.get("DALEWOOD_PORT", "8090"))
+    host = hostops.listen_host()
     try:
         threading.stack_size(1024 * 1024)
     except (ValueError, RuntimeError):
         pass
     _restore_on_boot()
     threading.Thread(target=_camera_sync_loop, name="camera-sync", daemon=True).start()
-    threading.Thread(target=_schedule_loop, name="screen-schedule", daemon=True).start()
-    threading.Thread(target=_input_wake_loop, name="input-wake", daemon=True).start()
+    if hostops.pi_hardware():
+        threading.Thread(target=_schedule_loop, name="screen-schedule", daemon=True).start()
+        threading.Thread(target=_input_wake_loop, name="input-wake", daemon=True).start()
     threading.Thread(target=_sample_loop, name="weather-sample", daemon=True).start()
     threading.Thread(target=_trim_loop, name="memory-trim", daemon=True).start()
     if os.environ.get("DALEWOOD_NO_DISCOVER") != "1":
         threading.Thread(target=_discover_once, name="gateway-discover", daemon=True).start()
-    server = DashboardServer(("127.0.0.1", port), Handler)
-    print(f"Dalewood Home Tab is ready at http://127.0.0.1:{port}")
+    server = DashboardServer((host, port), Handler)
+    shown = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+    print(f"Dalewood Home Tab is ready at http://{shown}:{port}")
+    if host in {"0.0.0.0", "::"}:
+        print(f"On the network: http://<this-computer>:{port}")
     print(f"Settings file: {path}")
     try:
         server.serve_forever()
@@ -192,7 +200,16 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/cameras/preview/"):
                 self._camera_preview(urllib.parse.unquote(path[len("/api/cameras/preview/") :].split("?")[0]), query)
                 return
-            if path.startswith(("/assets/", "/fonts/", "/demo/")) or path in ("/app.css", "/app.js", "/favicon.svg"):
+            if path.startswith(("/assets/", "/fonts/", "/demo/", "/icons/")) or path in (
+                "/app.css",
+                "/app.js",
+                "/favicon.svg",
+                "/manifest.json",
+                "/manifest.webmanifest",
+            ):
+                if path == "/manifest.webmanifest":
+                    self._file(STATIC / "manifest.json")
+                    return
                 self._static(path)
                 return
             routes = {
@@ -277,6 +294,8 @@ class Handler(BaseHTTPRequestHandler):
             ctype = "image/svg+xml"
         elif path.suffix == ".html":
             ctype = "text/html; charset=utf-8"
+        elif path.suffix in {".json", ".webmanifest"}:
+            ctype = "application/manifest+json" if "manifest" in path.name else "application/json"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -313,7 +332,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _nav(self, query: dict) -> None:
         cfg = _store.snapshot()
-        base = "http://127.0.0.1:8090"
+        port = self.server.server_address[1]
+        host_header = (self.headers.get("Host") or "").strip()
+        if host_header and hostops.listen_host() not in {"127.0.0.1", "localhost", "::1"}:
+            base = "http://" + host_header
+        else:
+            base = f"http://127.0.0.1:{port}"
         display = cfg.get("display") or {}
         idle = idle_settings(display, _local_now(cfg))
         self._send(
@@ -562,7 +586,11 @@ class Handler(BaseHTTPRequestHandler):
         verifier = spotify_api.code_verifier()
         state = spotify_api.code_verifier()[:24]
         port = self.server.server_address[1]
-        redirect_uri = f"http://127.0.0.1:{port}/api/spotify/callback"
+        host_header = (self.headers.get("Host") or "").strip()
+        if host_header and hostops.listen_host() not in {"127.0.0.1", "localhost", "::1"}:
+            redirect_uri = f"http://{host_header}/api/spotify/callback"
+        else:
+            redirect_uri = f"http://127.0.0.1:{port}/api/spotify/callback"
         with _pending_lock:
             _spotify_pending[state] = {"verifier": verifier, "redirect": redirect_uri, "at": time.time()}
         url = spotify_api.authorize_url(client_id=client_id, redirect_uri=redirect_uri, verifier=verifier, state=state)
@@ -660,26 +688,37 @@ class Handler(BaseHTTPRequestHandler):
         if self._demo(query):
             self._send(200, demo.system())
             return
-        level, supported = hostops.brightness_get()
-        devices, bt_error = hostops.bluetooth_devices()
+        docker = hostops.docker_mode()
+        pi = hostops.pi_hardware()
+        level, supported = (None, False) if docker else hostops.brightness_get()
+        devices, bt_error = ([], "Bluetooth speakers are set up on the Pi.") if docker else hostops.bluetooth_devices()
         cfg = _store.snapshot()
+        wifi = hostops.wifi_status()
         self._send(
             200,
             {
-                "wifi": hostops.wifi_status(),
-                "networks": hostops.wifi_networks(),
+                "wifi": wifi,
+                "networks": [] if docker else hostops.wifi_networks(),
                 "brightness": level if level is not None else (cfg.get("display") or {}).get("brightness"),
-                "brightnessSupported": supported,
+                "brightnessSupported": bool(supported and pi),
                 "bluetooth": devices,
                 "bluetoothError": bt_error,
-                "bluetoothOk": not bt_error,
-                "speaker": hostops.service_active("raspotify"),
+                "bluetoothOk": (not bt_error) and pi,
+                "speaker": False if docker else hostops.service_active("raspotify"),
                 "version": __version__,
                 "demo": False,
+                "docker": docker,
+                "piHardware": pi,
+                "updateSupported": pi and not docker,
+                "wifiSupported": pi and bool(hostops.which("nmcli")),
+                "bluetoothSupported": pi and bool(hostops.which("bluetoothctl")),
             },
         )
 
     def _brightness(self, query: dict) -> None:
+        if hostops.docker_mode():
+            self._send(200, {"ok": True, "message": "Brightness is controlled on the Pi touch display.", "supported": False})
+            return
         body = self._body()
         try:
             message = hostops.brightness_set(int(body.get("value")))
@@ -694,6 +733,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"ok": True, "message": message})
 
     def _wifi(self, query: dict) -> None:
+        if hostops.docker_mode():
+            self._send(400, {"error": "Wi-Fi is joined on the Pi. This NAS copy uses the network the NAS is already on."})
+            return
         body = self._body()
         try:
             message = hostops.wifi_connect(str(body.get("ssid") or ""), str(body.get("password") or ""))
@@ -731,6 +773,9 @@ class Handler(BaseHTTPRequestHandler):
         if self._demo(query):
             self._send(200, {"ok": True, "message": "This is a preview. On the Pi, Update now downloads the latest dashboard."})
             return
+        if hostops.docker_mode():
+            self._send(400, {"error": "On the NAS, pull a new Docker image to update. Settings in the config folder are kept."})
+            return
         try:
             message = hostops.start_detached_update()
         except Exception as exc:  # noqa: BLE001
@@ -743,6 +788,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = demo.system()
             self._send(200, {"devices": payload["bluetooth"], "error": ""})
             return
+        if hostops.docker_mode():
+            self._send(200, {"devices": [], "error": "Bluetooth speakers are set up on the Pi."})
+            return
         devices, error = hostops.bluetooth_devices()
         self._send(200, {"devices": devices, "error": error})
 
@@ -751,6 +799,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = demo.system()
             self._send(200, {"devices": payload["bluetooth"], "error": ""})
             return
+        if hostops.docker_mode():
+            self._send(200, {"devices": [], "error": "Bluetooth speakers are set up on the Pi."})
+            return
         devices, error = hostops.bluetooth_scan()
         self._send(200, {"devices": devices, "error": error})
 
@@ -758,6 +809,9 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         if body.get("demo"):
             self._send(200, {"ok": True, "message": "This is a preview. On the Pi it connects the speaker."})
+            return
+        if hostops.docker_mode():
+            self._send(400, {"error": "Bluetooth speakers are set up on the Pi."})
             return
         try:
             message = hostops.bluetooth_use(str(body.get("mac") or ""))
@@ -996,7 +1050,7 @@ def _fetch_still(cam_id: str, profile: str = "sub") -> bytes:
         pass
     name = urllib.parse.quote("cam_" + cam_id + "_" + profile)
     try:
-        return _jpeg_from(f"http://127.0.0.1:1984/api/frame.jpeg?src={name}", 3)
+        return _jpeg_from(f"{GO2RTC_ORIGIN.rstrip('/')}/api/frame.jpeg?src={name}", 3)
     except Exception:
         return b""
 
@@ -1472,6 +1526,8 @@ def _screen_is_off() -> bool:
 
 def _restore_on_boot() -> None:
     """A restart must not leave the Touch Display at 0% from the last blank."""
+    if hostops.docker_mode():
+        return
     try:
         cfg = _store.snapshot()
         level = int((cfg.get("display") or {}).get("brightness") or 80)

@@ -163,7 +163,30 @@
   let timeoutPeriod = "";
   const radarTileImages = {};
 
+  function usePiStage() {
+    // Keep the 1920x1200 canvas on the Pi, laptops, and the 1366x768 checks.
+    // Smaller tablets and phones use a fluid layout instead of tiny scaled buttons.
+    return window.innerWidth >= 1366 && window.innerHeight >= 768;
+  }
+
   function fit() {
+    const root = document.documentElement;
+    if (!usePiStage()) {
+      root.classList.add("compact");
+      root.classList.toggle("phone", window.innerWidth < 700 || (window.innerHeight < 520 && window.innerWidth < 960));
+      root.classList.toggle("tablet", !root.classList.contains("phone"));
+      stage.style.zoom = "1";
+      stage.style.transform = "none";
+      stage.style.width = "100%";
+      stage.style.height = "100%";
+      stage.style.left = "0px";
+      stage.style.top = "0px";
+      refreshScrollHelp();
+      return;
+    }
+    root.classList.remove("compact", "phone", "tablet");
+    stage.style.width = "1920px";
+    stage.style.height = "1200px";
     // zoom, not transform: a scaled stage blocks touch scrolling in Chromium.
     const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1200);
     stage.style.zoom = String(scale);
@@ -1768,6 +1791,18 @@
     return `<label class="field ${wide ? "wide" : ""}">${esc(label)}<input name="${esc(name)}" type="${esc(inputType)}" value="${esc(value ?? "")}" autocomplete="off"></label>`;
   }
 
+  function hostCaps() {
+    return state.system || {};
+  }
+
+  function piControls() {
+    const caps = hostCaps();
+    if (state.demo) return true;
+    if (caps.docker) return false;
+    if (caps.piHardware === false) return false;
+    return true;
+  }
+
   function renderSettings() {
     const cfg = state.config || {};
     const eco = cfg.ecowitt || {};
@@ -1776,7 +1811,8 @@
     const display = cfg.display || {};
     const cams = cfg.cameras || [];
     view.className = "scroll";
-    view.innerHTML = `<div class="page">${pageHead("Settings", "Saved on this Pi only")}
+    const onPi = piControls();
+    view.innerHTML = `<div class="page">${pageHead("Settings", onPi ? "Saved on this Pi only" : "Saved on this NAS only")}
       <form class="settings" id="settings-form">
         ${card("Weather station", "The API key and the station MAC are the two things to type. The Ecowitt cloud also asks for an Application Key: on ecowitt.net open your profile, then Private Center, and copy it. If the gateway box is on this Wi-Fi, the dashboard finds it and uses it with no keys.", `
           <div class="fields">
@@ -1812,24 +1848,24 @@
             ${field("Eufy website", "eufyUrl", (cfg.eufy || {}).url, "text", true)}
             <label class="field wide">Names for the Eufy cameras on the home screen<textarea name="eufyNames">${esc((cfg.eufy || {}).names || "")}</textarea></label>
           </div>`) : ""}
-        ${card("Screen", "The pointer hides itself after a few seconds and comes back when you move the mouse. After nobody has touched the screen, the slideshow starts, and later the display switches off. From 10:00 to 21:00 the screen waits 30 minutes. From 21:00 to 10:00 it waits 5 minutes. Type 0 to leave that step off. A touch, a key, or moving the mouse wakes it and brings you back to the same page. The waking touch does not press a button.", `
+        ${card("Screen", onPi ? "The pointer hides itself after a few seconds and comes back when you move the mouse. After nobody has touched the screen, the slideshow starts, and later the display switches off. From 10:00 to 21:00 the screen waits 30 minutes. From 21:00 to 10:00 it waits 5 minutes. Type 0 to leave that step off. A touch, a key, or moving the mouse wakes it and brings you back to the same page. The waking touch does not press a button." : "After nobody has touched the screen, the slideshow starts. Brightness and switching the display off belong to the Pi touch screen.", `
           <div class="fields">
-            ${field("Brightness (percent)", "brightness", display.brightness, "number")}
+            ${onPi ? field("Brightness (percent)", "brightness", display.brightness, "number") : ""}
             ${field("Slideshow after this many minutes (0 means never)", "screensaverMinutes", minutesOf(display.screensaverMinutes, 2), "number")}
-            ${field("Daytime screen off after this many minutes, 10:00 to 21:00 (0 means never)", "screenOffDayMinutes", minutesOf(display.screenOffDayMinutes, 30), "number")}
-            ${field("Night screen off after this many minutes, 21:00 to 10:00 (0 means never)", "screenOffNightMinutes", minutesOf(display.screenOffNightMinutes, 5), "number")}
+            ${onPi ? field("Daytime screen off after this many minutes, 10:00 to 21:00 (0 means never)", "screenOffDayMinutes", minutesOf(display.screenOffDayMinutes, 30), "number") : ""}
+            ${onPi ? field("Night screen off after this many minutes, 21:00 to 10:00 (0 means never)", "screenOffNightMinutes", minutesOf(display.screenOffNightMinutes, 5), "number") : ""}
             ${field("Hide the pointer after this many seconds", "cursorHideSeconds", display.cursorHideSeconds, "number")}
-            ${field("Screen off from", "screenOffFrom", display.screenOffFrom)}
-            ${field("Screen back on at", "screenOffUntil", display.screenOffUntil)}
+            ${onPi ? field("Screen off from", "screenOffFrom", display.screenOffFrom) : ""}
+            ${onPi ? field("Screen back on at", "screenOffUntil", display.screenOffUntil) : ""}
           </div>
-          <label class="check"><input type="checkbox" name="screenOffEnabled" ${display.screenOffEnabled ? "checked" : ""}> Turn the screen off overnight</label>
+          ${onPi ? `<label class="check"><input type="checkbox" name="screenOffEnabled" ${display.screenOffEnabled ? "checked" : ""}> Turn the screen off overnight</label>` : ""}
           <p class="hint">Keep the screen on for these pages. Live cameras stay on unless you untick them.</p>
           ${AWAKE_SECTIONS.filter((name) => (name !== "spotify" || featureOn("spotify")) && (name !== "eufy" || featureOn("eufy"))).map((name) => `<label class="check"><input type="checkbox" name="keep-${name}" ${keepsScreenOn(name) ? "checked" : ""}> ${name === "eufy" ? "Eufy" : name.charAt(0).toUpperCase() + name.slice(1)}</label>`).join("")}`)}
-        ${card("About", "The version on this Pi. Update now fetches the latest dashboard. Your settings and logins stay put.", `
-          <p class="hint" id="about-line">Checking this Pi’s version…</p>
-          <div class="actions"><button class="primary" type="button" id="update-now" data-act="update">Update now</button></div>
+        ${card("About", onPi ? "The version on this Pi. Update now fetches the latest dashboard. Your settings and logins stay put." : "The version in this container. To update, pull a new Docker image. Settings in the config folder are kept.", `
+          <p class="hint" id="about-line">Checking this ${onPi ? "Pi" : "NAS"}’s version…</p>
+          ${onPi ? `<div class="actions"><button class="primary" type="button" id="update-now" data-act="update">Update now</button></div>` : ""}
           <p class="hint" id="update-msg"></p>`)}
-        ${card("Wi-Fi and sound", "Wi-Fi details, and a Bluetooth speaker.", `
+        ${onPi ? card("Wi-Fi and sound", "Wi-Fi details, and a Bluetooth speaker.", `
           <p class="hint" id="wifi-line">Loading this Pi’s network…</p>
           <div class="actions">
             <button class="ghost" type="button" data-go="bluetooth">Bluetooth speaker</button>
@@ -1838,7 +1874,8 @@
             ${field("Wi-Fi name to join", "ssid", "")}
             ${field("Wi-Fi password", "wifiPassword", "", "password")}
           </div>
-          <div class="actions"><button class="ghost" type="button" data-act="wifi-join">Join this Wi-Fi</button></div>`)}
+          <div class="actions"><button class="ghost" type="button" data-act="wifi-join">Join this Wi-Fi</button></div>`) : card("Network", "This copy uses the NAS network. Open it from a tablet or phone at the NAS address, port 8090.", `
+          <p class="hint" id="wifi-line">Loading this computer’s address…</p>`)}
         <div class="actions"><button class="primary" type="submit">Save</button></div>
       </form></div>`;
     loadWifiLine();
@@ -1851,9 +1888,10 @@
     try {
       const info = await api("/api/system/version" + qs());
       const current = info.current || "unknown";
-      if (info.state === "update-available") line.textContent = "This Pi is running " + current + ". An update is available (" + info.latest + ").";
-      else if (info.state === "up-to-date") line.textContent = "This Pi is running " + current + ". It is up to date.";
-      else line.textContent = "This Pi is running " + current + ". " + (info.error || "Could not check for a newer one.");
+      const where = piControls() ? "This Pi" : "This NAS";
+      if (info.state === "update-available") line.textContent = where + " is running " + current + ". An update is available (" + info.latest + ").";
+      else if (info.state === "up-to-date") line.textContent = where + " is running " + current + ". It is up to date.";
+      else line.textContent = where + " is running " + current + ". " + (info.error || "Could not check for a newer one.");
     } catch (err) {
       line.textContent = err.message;
     }
@@ -1937,6 +1975,11 @@
 
   function renderBluetooth() {
     view.className = "scroll";
+    if (!piControls()) {
+      view.innerHTML = `<div class="page">${pageHead("Bluetooth speaker", "Set up on the Pi")}
+        <section class="glass card"><p class="hint">Bluetooth speakers are paired on the Raspberry Pi. This NAS copy does not control Bluetooth.</p></section></div>`;
+      return;
+    }
     const rows = (state.system && state.system.bluetooth) || [];
     const error = state.system && state.system.bluetoothError;
     view.innerHTML = `<div class="page">${pageHead("Bluetooth speaker", "Sound from Spotify on this Pi")}
@@ -2103,7 +2146,7 @@
       spotifyOn ? api("/api/spotify/now" + q) : Promise.resolve(null),
       api("/api/photos" + q),
       api("/api/health"),
-      state.demo ? api("/api/system?demo=1") : Promise.resolve(null),
+      api("/api/system" + (state.demo ? "?demo=1" : "")).catch(() => null),
       state.demo ? Promise.resolve([]) : api("/cam/api/cameras").catch(() => []),
     ]);
     const val = (i, fallback) => jobs[i].status === "fulfilled" ? jobs[i].value : fallback;
@@ -2119,7 +2162,7 @@
     const photoPayload = val(4, { photos: [] });
     state.photos = photoPayload.photos || [];
     state.health = val(5, null);
-    if (state.demo) state.system = val(6, null);
+    state.system = val(6, state.system);
     const cams = val(7, []);
     if (Array.isArray(cams) && cams.length) state.cameras = cams;
     else if (state.config && state.config.cameras) state.cameras = state.config.cameras;
@@ -2132,6 +2175,10 @@
       const info = state.demo ? state.system : await api("/api/system");
       if (!state.demo) state.system = info;
       const wifi = info.wifi || {};
+      if (!piControls()) {
+        el.textContent = "Open this dashboard at http://" + (wifi.ip || location.hostname) + ":8090 from a tablet or phone.";
+        return;
+      }
       el.textContent = wifi.ssid
         ? "Connected to " + wifi.ssid + (wifi.ip ? " · " + wifi.ip : "")
         : "Wi-Fi name not available. IP address " + (wifi.ip || "unknown") + ".";
@@ -2200,7 +2247,7 @@
     const before = (featureOn("spotify") ? "s" : "") + (featureOn("eufy") ? "e" : "");
     state.config = await api("/api/config", { method: "PUT", body: cfg });
     toast(message || "Saved.");
-    if (cfg.display && cfg.display.brightness && !state.demo) {
+    if (cfg.display && cfg.display.brightness && !state.demo && !(state.system && state.system.docker)) {
       api("/api/system/brightness", { method: "POST", body: { value: cfg.display.brightness } }).catch(() => {});
     }
     const after = (featureOn("spotify") ? "s" : "") + (featureOn("eufy") ? "e" : "");
@@ -2287,6 +2334,8 @@
       cam,
       profile,
       pc: null,
+      ws: null,
+      mse: false,
       timers: [],
       stallTimer: 0,
       reconnectTimer: 0,
@@ -2319,10 +2368,20 @@
         pc.ontrack = null;
         try { pc.close(); } catch (err) { /* already closed */ }
       }
+      if (session.ws) {
+        try { session.ws.close(); } catch (err) { /* already closed */ }
+        session.ws = null;
+      }
+      session.mse = false;
       try { video.pause(); } catch (err) { /* already gone */ }
       const src = video.srcObject;
       if (src && src.getTracks) src.getTracks().forEach((track) => { try { track.stop(); } catch (err) { /* ignore */ } });
       video.srcObject = null;
+      if (video.dataset.blob) {
+        URL.revokeObjectURL(video.dataset.blob);
+        delete video.dataset.blob;
+      }
+      video.removeAttribute("src");
       video.style.display = "none";
       const imgEl = video.parentElement && video.parentElement.querySelector("img");
       if (imgEl && session.cam && session.cam.id && !imgEl.getAttribute("src")) {
@@ -2391,21 +2450,24 @@
       pc.onconnectionstatechange = onState;
     }
     async function checkStall() {
-      if (session.stopped || !session.pc || session.reconnectTimer) return;
+      if (session.stopped || session.reconnectTimer) return;
+      if (!session.pc && !session.mse) return;
       const pc = session.pc;
       const now = Date.now();
       const current = Number(video.currentTime) || 0;
       let frames = session.lastFrames;
       let bytes = session.lastBytes;
-      try {
-        const stats = await pc.getStats();
-        stats.forEach((row) => {
-          if (row.type === "inbound-rtp" && (row.kind === "video" || row.mediaType === "video" || !row.kind)) {
-            if (typeof row.framesDecoded === "number") frames = row.framesDecoded;
-            if (typeof row.bytesReceived === "number") bytes = row.bytesReceived;
-          }
-        });
-      } catch (err) { /* stats are optional */ }
+      if (pc) {
+        try {
+          const stats = await pc.getStats();
+          stats.forEach((row) => {
+            if (row.type === "inbound-rtp" && (row.kind === "video" || row.mediaType === "video" || !row.kind)) {
+              if (typeof row.framesDecoded === "number") frames = row.framesDecoded;
+              if (typeof row.bytesReceived === "number") bytes = row.bytesReceived;
+            }
+          });
+        } catch (err) { /* stats are optional */ }
+      }
       if (session.stopped || session.pc !== pc) return;
       const advanced = current > session.lastTime + 0.05 || frames > session.lastFrames || bytes > session.lastBytes;
       if (advanced) {
@@ -2428,7 +2490,23 @@
       try {
         const info = await api("/cam/api/cameras/" + encodeURIComponent(cam.id) + "/stream", { method: "POST", body: { profile } });
         if (session.stopped || gen !== session.gen) return;
-        await playWebRTC(video, info.name, session, watchConnection, () => session.stopped || gen !== session.gen);
+        const stopped = () => session.stopped || gen !== session.gen;
+        const remote = !/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname);
+        if (remote) {
+          try {
+            await playMSE(video, info.name, session, stopped);
+          } catch (mseErr) {
+            if (stopped()) return;
+            await playWebRTC(video, info.name, session, watchConnection, stopped);
+          }
+        } else {
+          try {
+            await playWebRTC(video, info.name, session, watchConnection, stopped);
+          } catch (webErr) {
+            if (stopped()) return;
+            await playMSE(video, info.name, session, stopped);
+          }
+        }
         if (session.stopped || gen !== session.gen) {
           closePeer();
           return;
@@ -2455,6 +2533,88 @@
 
     session.stallTimer = setInterval(() => { checkStall(); }, PLAYER_POLL_MS);
     connect();
+  }
+
+  function camWsURL(name) {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    return proto + "://" + location.host + "/cam/rtc/api/ws?src=" + encodeURIComponent(name);
+  }
+
+  function mseCodecs() {
+    const all = ["avc1.640029", "avc1.64002A", "avc1.64001F", "avc1.4D401F", "avc1.4D0029", "avc1.42E01E"];
+    if (typeof MediaSource === "undefined") return all.join(",");
+    return all.filter((codec) => MediaSource.isTypeSupported('video/mp4; codecs="' + codec + '"')).join(",") || all.join(",");
+  }
+
+  function playMSE(video, name, session, isStopped) {
+    return new Promise((resolve, reject) => {
+      if (typeof MediaSource === "undefined") {
+        reject(new Error("mse"));
+        return;
+      }
+      let settled = false;
+      const ws = new WebSocket(camWsURL(name));
+      session.ws = ws;
+      ws.binaryType = "arraybuffer";
+      let sb = null;
+      const queue = [];
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        if (err) {
+          try { ws.close(); } catch (closeErr) { /* ignore */ }
+          if (session.ws === ws) session.ws = null;
+          reject(err);
+        } else {
+          session.mse = true;
+          resolve();
+        }
+      };
+      ws.onopen = () => ws.send(JSON.stringify({ type: "mse", value: mseCodecs() }));
+      ws.onerror = () => finish(new Error("mse"));
+      ws.onclose = () => { if (!settled) finish(new Error("mse closed")); };
+      ws.onmessage = (ev) => {
+        if (isStopped()) {
+          finish(new Error("stopped"));
+          return;
+        }
+        if (typeof ev.data === "string") {
+          let msg = {};
+          try { msg = JSON.parse(ev.data); } catch (err) { return; }
+          if (msg.type === "error") { finish(new Error(msg.value || "mse")); return; }
+          if (msg.type !== "mse") return;
+          const ms = new MediaSource();
+          const url = URL.createObjectURL(ms);
+          video.dataset.blob = url;
+          video.src = url;
+          ms.addEventListener("sourceopen", () => {
+            try {
+              sb = ms.addSourceBuffer(msg.value);
+              sb.mode = "segments";
+              sb.addEventListener("updateend", pump);
+              video.play().catch(() => {});
+              finish();
+              pump();
+            } catch (err) { finish(err); }
+          }, { once: true });
+          return;
+        }
+        queue.push(ev.data);
+        pump();
+      };
+      function pump() {
+        if (!sb || sb.updating || !queue.length) return;
+        const chunk = queue.shift();
+        try { sb.appendBuffer(chunk); }
+        catch (err) {
+          if (String(err).includes("Quota") && sb.buffered.length) {
+            try { sb.remove(sb.buffered.start(0), Math.max(0, sb.buffered.end(0) - 1)); } catch (trimErr) { /* ignore */ }
+            queue.unshift(chunk);
+          }
+        }
+      }
+      setTimeout(() => { if (!settled && !isStopped()) finish(new Error("mse timeout")); }, 8000);
+    });
   }
 
   function playWebRTC(video, name, session, watchConnection, isStopped) {
