@@ -1,7 +1,10 @@
+# syntax=docker/dockerfile:1
 # Multi-arch image for Dalewood Home Tab (linux/amd64 and linux/arm64).
 # TARGETARCH is set by BuildKit. On a plain docker build it falls back to uname.
+# Build stages run on BUILDPLATFORM so Go cross-compiles and go2rtc is fetched
+# without emulating the target CPU.
 
-FROM golang:1.22-bookworm AS gobuild
+FROM --platform=$BUILDPLATFORM golang:1.22-bookworm AS gobuild
 ARG TARGETARCH
 WORKDIR /src
 COPY camera/go.mod camera/go.sum ./camera/
@@ -21,7 +24,7 @@ RUN set -eux; \
     fi; \
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o /out/dalewood-cameras ./cmd/dalewood
 
-FROM debian:bookworm-slim AS go2rtc
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS go2rtc
 ARG TARGETARCH
 ARG GO2RTC_VERSION=1.10.0
 RUN apt-get update \
@@ -46,6 +49,9 @@ RUN set -eux; \
     chmod 755 /go2rtc
 
 FROM python:3.12-slim-bookworm
+LABEL org.opencontainers.image.source="https://github.com/dalewooduk/dalewood-home-tab" \
+      org.opencontainers.image.title="Dalewood Home Tab" \
+      org.opencontainers.image.description="Home dashboard for Dalewood Farm"
 ENV PYTHONUNBUFFERED=1 \
     TZ=Europe/London \
     DALEWOOD_DOCKER=1 \
