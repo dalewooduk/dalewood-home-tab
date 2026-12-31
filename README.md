@@ -123,7 +123,7 @@ docker compose up -d --build
 
 **Away from home.** Install Tailscale on the NAS and on the phone. Leave Tailscale connected, then open `http://<nas-tailscale-ip>:8090`. The same pages, still pictures and live cameras work over Tailscale. Add the page to the home screen in Chrome for a full-screen window.
 
-On a landscape tablet the 1920×1200 screen scales to fit, so Home still shows Weather, all three cameras and Flight Radar. A phone held upright uses a scrolling layout. Live camera view plays through port 8090. The Pi touch display still uses the original 1920×1200 landscape screen.
+On a landscape tablet the 1920×1200 screen scales to fit, so Home still shows Weather, all three cameras and Flight Radar. A phone held upright uses a scrolling layout. Live camera view plays through port 8090. Light uses the camera’s smaller sub-stream. HD uses the main stream. If a tablet or phone cannot play the camera’s HD codec, the NAS converts that picture to H.264 only while someone is watching, and it copies H.264 through when the camera already sends H.264. Nothing is converted while the cameras are idle. The Pi touch display still uses the original 1920×1200 landscape screen.
 
 ## First time on the screen
 

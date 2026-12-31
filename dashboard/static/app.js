@@ -2428,6 +2428,8 @@
   const PLAYER_STALL_MS = 10000;
   const PLAYER_POLL_MS = 4000;
   const PLAYER_DISCONNECT_GRACE_MS = 4000;
+  const PLAYER_START_MS = 12000;
+  const PLAYER_START_HD_MS = 20000;
 
   function releaseStream(cam, profile) {
     if (!cam || !cam.id || state.demo) return;
@@ -2682,10 +2684,48 @@
     return proto + "://" + location.host + "/cam/rtc/api/ws?src=" + encodeURIComponent(name);
   }
 
+  function playerStartMs(profile) {
+    return profile === "main" ? PLAYER_START_HD_MS : PLAYER_START_MS;
+  }
+
+  function browserSupportsHevc() {
+    try {
+      if (typeof MediaSource !== "undefined") {
+        if (MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"')
+          || MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L93.B0"')
+          || MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L153.B0"')
+          || MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L153.B0"')) {
+          return true;
+        }
+      }
+      const probe = document.createElement("video");
+      return [
+        'video/mp4; codecs="hvc1.1.6.L93.B0"',
+        'video/mp4; codecs="hev1.1.6.L93.B0"',
+        'video/mp4; codecs="hvc1.1.6.L153.B0"',
+      ].some((type) => {
+        const answer = probe.canPlayType(type);
+        return answer === "probably";
+      });
+    } catch (err) {
+      return false;
+    }
+  }
+
   function mseCodecs() {
-    const all = ["avc1.640029", "avc1.64002A", "avc1.64001F", "avc1.4D401F", "avc1.4D0029", "avc1.42E01E"];
-    if (typeof MediaSource === "undefined") return all.join(",");
-    return all.filter((codec) => MediaSource.isTypeSupported('video/mp4; codecs="' + codec + '"')).join(",") || all.join(",");
+    const h264 = ["avc1.640029", "avc1.64002A", "avc1.640032", "avc1.64001F", "avc1.4D401F", "avc1.4D4029", "avc1.4D0029", "avc1.42E01E"];
+    const hevc = ["hvc1.1.6.L153.B0", "hev1.1.6.L153.B0", "hvc1.1.6.L123.B0", "hev1.1.6.L123.B0", "hvc1.1.6.L93.B0", "hev1.1.6.L93.B0"];
+    // Offer HEVC first when the browser can decode it, so HD can play without
+    // converting. H.264 stays in the list for Light and for tablets that need
+    // the on-demand converter.
+    const all = browserSupportsHevc() ? hevc.concat(h264) : h264;
+    if (typeof MediaSource === "undefined") return h264.join(",");
+    return all.filter((codec) => MediaSource.isTypeSupported('video/mp4; codecs="' + codec + '"')).join(",") || h264.join(",");
+  }
+
+  function liveMp4Url(name) {
+    const video = browserSupportsHevc() ? "h264,h265" : "h264";
+    return "/cam/rtc/api/stream.mp4?src=" + encodeURIComponent(name) + "&video=" + encodeURIComponent(video);
   }
 
   function playMSE(video, name, session, isStopped) {
@@ -2755,14 +2795,15 @@
           }
         }
       }
-      setTimeout(() => { if (!settled && !isStopped()) finish(new Error("mse timeout")); }, 8000);
+      setTimeout(() => { if (!settled && !isStopped()) finish(new Error("mse timeout")); }, playerStartMs(session.profile));
     });
   }
 
   function playHttpStream(video, name, session, isStopped, kind) {
     return new Promise((resolve, reject) => {
-      const path = kind === "mjpeg" ? "/api/stream.mjpeg" : "/api/stream.mp4";
-      const url = "/cam/rtc" + path + "?src=" + encodeURIComponent(name);
+      const url = kind === "mjpeg"
+        ? "/cam/rtc/api/stream.mjpeg?src=" + encodeURIComponent(name)
+        : liveMp4Url(name);
       let settled = false;
       const imgEl = video.parentElement && video.parentElement.querySelector("img");
       const finish = (err) => {
@@ -2814,7 +2855,7 @@
           finish();
           return;
         }
-        if (Date.now() - started > 8000) {
+        if (Date.now() - started > playerStartMs(session.profile)) {
           clearInterval(timer);
           finish(new Error(kind + " timeout"));
         }

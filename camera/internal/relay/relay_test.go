@@ -21,7 +21,7 @@ func TestEnsureUsesSubStreamAndNotTheSDKPort(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		_ = b
 		if r.Method == http.MethodPut {
-			got = append(got, r.URL.Query().Get("src")+" name="+r.URL.Query().Get("name"))
+			got = append(got, strings.Join(r.URL.Query()["src"], " | ")+" name="+r.URL.Query().Get("name"))
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -66,12 +66,18 @@ func TestEnsureUsesSubStreamAndNotTheSDKPort(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "/Streaming/Channels/102") || !strings.Contains(got[0], "name=cam_abc_sub") {
 		t.Fatalf("request %v", got)
 	}
+	if haveFFmpeg() && !strings.Contains(got[0], "ffmpeg:cam_abc_sub") {
+		t.Fatalf("expected on-demand H.264 fallback in %v", got)
+	}
 	_, raw, err = putStream(context.Background(), ts.Client(), ts.URL, cam, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(raw, "/Streaming/Channels/101") || strings.Contains(raw, ":8000") {
 		t.Fatalf("main url %s", raw)
+	}
+	if haveFFmpeg() && !strings.Contains(got[len(got)-1], "ffmpeg:cam_abc_main") {
+		t.Fatalf("expected on-demand H.264 fallback for HD in %v", got)
 	}
 	if err := deleteStream(context.Background(), ts.Client(), ts.URL, "abc", "main"); err != nil {
 		t.Fatal(err)
@@ -130,6 +136,27 @@ func TestAuthFailureHost(t *testing.T) {
 	}
 	if _, ok := AuthFailureHost("listening on :1984"); ok {
 		t.Fatal("ordinary log line looked like a refused login")
+	}
+}
+
+func TestH264FallbackSrcIsOnDemandAndDropsAudio(t *testing.T) {
+	got := h264FallbackSrc("cam_yard_main")
+	if got != "ffmpeg:cam_yard_main#video=h264" {
+		t.Fatal(got)
+	}
+	if strings.Contains(got, "audio=") {
+		t.Fatal("live fallback should not pull camera audio")
+	}
+}
+
+func TestYamlPointsAtFFmpegWhenInstalled(t *testing.T) {
+	if !haveFFmpeg() {
+		t.Skip("ffmpeg is not installed")
+	}
+	m := &Manager{apiPort: 1984, rtspPort: 8554, webrtcPort: 8555}
+	raw := m.yaml(nil)
+	if !strings.Contains(raw, "ffmpeg:") || !strings.Contains(raw, "bin:") {
+		t.Fatalf("yaml missing ffmpeg bin:\n%s", raw)
 	}
 }
 
