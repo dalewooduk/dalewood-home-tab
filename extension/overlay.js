@@ -301,7 +301,7 @@
       <button class="item" type="button" data-url="cameras">Cameras</button>
       <button class="item" type="button" data-url="eufy" hidden>Eufy cameras</button>
       <button class="item" type="button" data-url="spotify" hidden>Spotify</button>
-      <button class="item" type="button" data-url="birds">BirdNET</button>
+      <button class="item" type="button" data-url="birds">Birdy</button>
       <div class="sep"></div>
       <button class="item" type="button" data-url="settings">Settings</button>
       <button class="item" type="button" data-act="keyboard">Keyboard</button>

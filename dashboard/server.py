@@ -192,6 +192,12 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/cameras/preview/"):
                 self._camera_preview(urllib.parse.unquote(path[len("/api/cameras/preview/") :].split("?")[0]), query)
                 return
+            if path == "/api/birdy/search":
+                self._birdy_search(query)
+                return
+            if path == "/api/birdy/clip":
+                self._birdy_clip(query)
+                return
             if path.startswith(("/assets/", "/fonts/", "/demo/")) or path in ("/app.css", "/app.js", "/favicon.svg"):
                 self._static(path)
                 return
@@ -204,6 +210,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/radar": self._radar_route,
                 "/api/radar/photo-meta": self._radar_photo_meta,
                 "/api/birds": self._birds_route,
+                "/api/birdy/search": self._birdy_search,
                 "/api/spotify/now": self._spotify_now,
                 "/api/spotify/login": self._spotify_login,
                 "/api/spotify/callback": self._spotify_callback,
@@ -498,6 +505,56 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, payload)
         finally:
             _bird_lock.release()
+
+    def _birdy_search(self, query: dict) -> None:
+        q = birds.normalize_query((query.get("q") or [""])[0])
+        if self._demo(query):
+            self._send(200, demo.birdy_search(q))
+            return
+        cfg = _store.snapshot()
+        url = (cfg.get("birdnet") or {}).get("url") or ""
+        payload = birds.search(url, q)
+        payload["results"] = [_public_bird_media(row) for row in payload.get("results") or []]
+        self._send(200, payload)
+
+    def _birdy_clip(self, query: dict) -> None:
+        file_name = (query.get("file") or [""])[0]
+        clip_id = (query.get("id") or [""])[0]
+        cfg = _store.snapshot()
+        origin = birds.origin_of((cfg.get("birdnet") or {}).get("url") or "")
+        target = birds.clip_url(origin, file_name, clip_id)
+        if not target:
+            self._send(400, {"error": "That clip is not available."})
+            return
+        req = urllib.request.Request(target, headers={"User-Agent": "DalewoodHomeTab/1.0", "Accept": "audio/*,*/*;q=0.8"})
+        range_header = self.headers.get("Range")
+        if range_header:
+            req.add_header("Range", range_header)
+        try:
+            with urllib.request.urlopen(req, timeout=12) as res:
+                final = birds.origin_of(res.geturl())
+                if final != origin:
+                    self._send(502, {"error": "That clip could not be fetched."})
+                    return
+                body = res.read(6_000_000)
+                ctype = res.headers.get("Content-Type") or "audio/mpeg"
+                status = getattr(res, "status", 200) or 200
+                content_range = res.headers.get("Content-Range") or ""
+        except urllib.error.HTTPError as exc:
+            self._send(exc.code if exc.code in (404, 416) else 502, {"error": "That clip could not be fetched."})
+            return
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            self._send(502, {"error": "That clip could not be fetched."})
+            return
+        self.send_response(status if status in (200, 206) else 200)
+        self.send_header("Content-Type", ctype.split(";", 1)[0].strip() or "audio/mpeg")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "private, max-age=120")
+        if content_range:
+            self.send_header("Content-Range", content_range)
+        self.end_headers()
+        self.wfile.write(body)
 
     def _camera_preview(self, cam_id: str, query: dict) -> None:
         """One shrunk still for a home thumbnail. Reused for about 25 seconds."""
@@ -908,6 +965,24 @@ class Handler(BaseHTTPRequestHandler):
                     other.sendall(data)
         finally:
             upstream.close()
+
+
+def _public_bird_media(row: dict) -> dict:
+    out = dict(row)
+    file_name = str(out.get("fileName") or "")
+    clip_id = str(out.get("id") or "")
+    audio = ""
+    if file_name and birds.safe_clip_file(file_name):
+        audio = "/api/birdy/clip?file=" + urllib.parse.quote(file_name)
+    elif clip_id and birds.safe_clip_id(clip_id):
+        audio = "/api/birdy/clip?id=" + urllib.parse.quote(clip_id)
+    out["audio"] = audio
+    image = str(out.get("image") or "")
+    if image.startswith(("http://", "https://", "/assets/", "/api/birdy/")):
+        out["image"] = image
+    else:
+        out["image"] = ""
+    return out
 
 
 def _plain(exc: Exception) -> str:

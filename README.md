@@ -155,11 +155,11 @@ If the menu is ever missing, restart the Pi and you will land on the home screen
 
 The home screen cannot read Eufy’s motion list (Eufy does not offer a simple feed for that). The three pictures on the home screen are shortcuts into Eufy. You can rename them in Settings.
 
-## BirdNET
+## Birdy
 
-**BirdNET** opens your Birdy page, at `http://birdnetpi1.local:3001/` unless you change the address in Settings. The menu stays on top of it, the same way as Eufy.
+**Birdy** opens a search screen, not the Birdy page straight away. Type a common name or a scientific name, such as Robin, Barn Owl or Tyto alba. **Clear** empties the box. While the box is empty the screen shows recent detections. **Open Birdy App** then opens the full Birdy page at `http://birdnetpi1.local:3001/` unless you change the address in Settings. **Back to Birdy Search** returns to the search screen. The menu stays on top of the Birdy page, the same way as Eufy.
 
-The latest-bird card asks Birdy for today’s detections (`/api/detections/today`) and updates on its own, newest first, with the bird’s name, the time and how sure Birdy was. The BirdNET page shows that latest bird beside Birdy’s notifications feed (`/api/notifications`). Drag the feed with a finger or the mouse. **Open Birdy** still opens the full Birdy page. If that computer is off, the card says so.
+The latest-bird card asks Birdy for today’s detections (`/api/detections/today`) and updates on its own, newest first, with the bird’s name, the time and how sure Birdy was. Search asks this dashboard (`/api/birdy/search?q=…`). That looks up Birdy’s species list and each matching species, and BirdNET-Go’s search when that is the bird computer. If the bird computer has no search of its own, the dashboard filters the detections it already fetched. A clip plays through this Pi, so the screen does not need to open the bird computer’s audio address. If that computer is off, the card says so.
 
 ## Screen, Wi-Fi and updates
 
@@ -264,7 +264,7 @@ The typeface is Inter, under the SIL Open Font Licence.
 ![All cameras](docs/screenshots/cameras-all.png)
 ![Spotify](docs/screenshots/spotify.png)
 ![Eufy, with the menu over the page](docs/screenshots/eufy-menu.png)
-![BirdNET](docs/screenshots/birds.png)
+![Birdy](docs/screenshots/birds.png)
 ![Flight Radar map](docs/screenshots/radar-map.png)
 ![Settings](docs/screenshots/settings.png)
 ![First-time setup](docs/screenshots/setup.png)

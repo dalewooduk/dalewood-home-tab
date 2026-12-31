@@ -327,7 +327,7 @@ body.cam-expanded .fs-zoom{display:flex;flex-direction:column;gap:8px}
 .dw-key{min-width:64px;height:62px;border-radius:12px;background:rgba(255,255,255,.1);font-size:26px;font-weight:600}
 .dw-key.wide{flex:1;max-width:420px}
 .dw-key.mid{min-width:110px}
-.kb-open #view.scroll{padding-bottom:360px}
+.kb-open #view.scroll,.kb-open .birdlist{padding-bottom:360px}
 
 .ic{flex:none}
 
@@ -394,3 +394,20 @@ body.cam-expanded .fs-zoom{display:flex;flex-direction:column;gap:8px}
 .birdfeed .bd{font-size:16px;color:#97a2b8;margin-top:2px}
 .birdfeed .tm{margin-left:auto;text-align:right;color:#aeb8cc;font-size:18px}
 .birdpage .openbirdy{margin-top:14px}
+.birdyland{gap:16px}
+.birdybar{display:flex;align-items:flex-end;gap:16px;padding:18px 22px}
+.birdysearch{flex:1;display:flex;flex-direction:column;gap:8px;font-size:20px;color:#c5cedf}
+.birdysearch input{width:100%;min-height:72px;border-radius:20px;border:1.5px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);padding:0 20px;font-size:28px}
+.birdybar .ghost,.birdybar .primary,.birdybar .openbirdy{min-height:72px;min-width:148px;padding:0 26px;border-radius:20px;font-size:24px;font-weight:700}
+.birdybar .openbirdy{min-width:260px}
+.birdyhint{margin:0 6px}
+.birdy-results{padding:18px 120px 18px 22px}
+.birdyhit{align-items:center;gap:16px;min-height:92px}
+.birdyhit .who{flex:1;min-width:0}
+.birdyhit .sci{font-size:18px;color:#8fc1ff;font-style:italic;margin-top:2px}
+.birdyhit .acts{display:flex;gap:10px;flex:none}
+.birdyhit .acts button{min-height:64px;min-width:120px;padding:0 18px;border-radius:18px;font-size:20px;font-weight:650}
+.birdy-back{position:absolute;top:22px;right:28px;z-index:8;min-width:280px;min-height:80px;padding:0 28px;border-radius:24px;font-size:26px;font-weight:750;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.birdy-photo{position:absolute;inset:80px 80px 80px 120px;z-index:130;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;background:rgba(12,16,28,.94)}
+.birdy-photo img{max-width:100%;max-height:820px;border-radius:28px;object-fit:contain}
+.birdy-photo button{min-width:180px}
