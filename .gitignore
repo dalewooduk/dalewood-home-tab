@@ -7,6 +7,7 @@ __pycache__/
 # Secrets and machine-local state. Never commit these.
 config.json
 cameras.json
+/config/
 *.local.json
 data/config.json
 data/demo.json

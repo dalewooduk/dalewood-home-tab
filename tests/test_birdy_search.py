@@ -250,6 +250,10 @@ class BirdySearchUnitTests(unittest.TestCase):
         self.assertIn("birdfeed", js)
         self.assertIn(".birdybar .openbirdy", css)
         self.assertIn("min-height:72px", css.replace(" ", ""))
+        self.assertIn("html.compact .birdybar", css)
+        self.assertIn("@media (max-width:699px)", css)
+        self.assertIn("html.compact", css)
+        self.assertIn("function usePiStage()", js)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("Dalewood", readme)
         self.assertNotIn("Dalewood".replace("w", "W"), readme)
@@ -350,6 +354,47 @@ class BirdySearchServerTests(unittest.TestCase):
                 page.wait_for_selector("#birdy-q")
                 bg = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
                 self.assertNotEqual(bg, "rgb(255, 255, 255)")
+                self.assertFalse(page.evaluate("() => document.documentElement.classList.contains('compact')"))
+            finally:
+                browser.close()
+
+    def test_birdy_search_reflows_on_tablets_and_phones(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            try:
+                for width, height in ((1280, 800), (390, 844), (844, 390)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.goto(f"http://127.0.0.1:{self.port}/?demo=1#birds", wait_until="domcontentloaded")
+                    page.wait_for_function("() => document.documentElement.dataset.ready === '1'")
+                    page.wait_for_selector("#birdy-q")
+                    page.wait_for_selector(".birdyhit")
+                    info = page.evaluate(
+                        """() => ({
+                            compact: document.documentElement.classList.contains('compact'),
+                            overflowX: document.documentElement.scrollWidth > window.innerWidth + 2,
+                            searchH: document.querySelector('#birdy-q').getBoundingClientRect().height,
+                            openH: document.querySelector('button.openbirdy').getBoundingClientRect().height,
+                            title: document.querySelector('.pagehead h1').textContent,
+                        })"""
+                    )
+                    self.assertTrue(info["compact"], (width, height, info))
+                    self.assertFalse(info["overflowX"], (width, height, info))
+                    self.assertEqual(info["title"], "Birdy")
+                    self.assertGreaterEqual(info["searchH"], 44, (width, height, info))
+                    self.assertGreaterEqual(info["openH"], 44, (width, height, info))
+                    page.fill("#birdy-q", "Tyto alba")
+                    page.wait_for_function("() => { const text = document.querySelector('.birdyhits').innerText; return text.includes('Barn Owl') && !text.includes('Robin'); }")
+                    page.locator("[data-act=clear-birdy]").click()
+                    page.wait_for_function("() => document.querySelector('#birdy-q').value === ''")
+                    page.locator("button.openbirdy").click()
+                    page.wait_for_selector("[data-act=close-birdy]")
+                    back = page.locator("[data-act=close-birdy]").bounding_box()
+                    self.assertGreaterEqual(back["height"], 44, (width, height, back))
+                    page.locator("[data-act=close-birdy]").click()
+                    page.wait_for_selector("#birdy-q")
             finally:
                 browser.close()
 
