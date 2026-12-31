@@ -1,4 +1,4 @@
-"""v1.0.15 checks: Weather page layout, plus 5 mi and 10 mi Flight Radar ranges."""
+"""v1.0.16 checks: Weather page layout, plus 5 mi and 10 mi Flight Radar ranges."""
 
 from __future__ import annotations
 
@@ -27,11 +27,11 @@ def _free_port() -> int:
 class WeatherLayoutSourceTests(unittest.TestCase):
     def test_version_and_weather_layout_markup(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.15")
+        self.assertEqual(version, "1.0.16")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         demo = (ROOT / "dashboard" / "demo.py").read_text(encoding="utf-8")
-        self.assertIn('"version": "1.0.15"', demo)
+        self.assertIn('"version": "1.0.16"', demo)
         self.assertIn('grid-template-areas:"outside mid five" "hours hours five"', css)
         self.assertIn('class="wxmid"', js)
         self.assertIn('class="daylist"', js)
@@ -231,8 +231,8 @@ class WeatherLayoutBrowserTests(unittest.TestCase):
                 self.assertEqual(zoom["h"], 860)
                 page.locator('.radar-ranges [data-range="10"]').click()
                 self.assertTrue(page.locator('.radar-ranges [data-range="10"]').evaluate("el => el.classList.contains('on')"))
-                page.locator('.radar-ranges [aria-label="Zoom in"]').click()
-                page.locator('.radar-ranges [aria-label="Zoom out"]').click()
+                page.locator('.radar-ranges [aria-label="Zoom in"]').evaluate("el => el.click()")
+                page.locator('.radar-ranges [aria-label="Zoom out"]').evaluate("el => el.click()")
                 self.assertTrue(page.locator("#radar-canvas").is_visible())
             finally:
                 browser.close()

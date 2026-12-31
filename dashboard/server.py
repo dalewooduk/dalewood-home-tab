@@ -46,6 +46,8 @@ _wake_watch = True
 _preview_lock = threading.Lock()
 _previews: dict[str, dict] = {}
 PREVIEW_MAX_AGE = 25
+LIVE_PROXY_CONNECT_TIMEOUT = 8
+LIVE_PROXY_START_TIMEOUT = 45
 PREVIEW_CACHE_CAP = 8
 STILL_MAX_W = 800
 STILL_MAX_H = 450
@@ -992,6 +994,8 @@ class Handler(BaseHTTPRequestHandler):
 
         MSE fallbacks such as stream.mp4 and stream.mjpeg stay open for as long
         as the tablet is watching. urllib would wait for the end of the body.
+        HD main streams can take several seconds to send the first keyframe, so
+        the handler's short socket timeout is cleared before the wait.
         """
         parsed = urllib.parse.urlsplit(CAMERA_ORIGIN)
         host = parsed.hostname or "127.0.0.1"
@@ -1004,8 +1008,9 @@ class Handler(BaseHTTPRequestHandler):
             headers["Content-Type"] = self.headers["Content-Type"]
         if self.headers.get("Accept"):
             headers["Accept"] = self.headers["Accept"]
+        self._clear_socket_timeout()
         try:
-            conn = http.client.HTTPConnection(host, port, timeout=30)
+            conn = http.client.HTTPConnection(host, port, timeout=LIVE_PROXY_START_TIMEOUT)
             conn.request(self.command, path, body=data, headers=headers)
             res = conn.getresponse()
         except Exception:
@@ -1049,8 +1054,9 @@ class Handler(BaseHTTPRequestHandler):
         host = parsed.hostname or "127.0.0.1"
         port = parsed.port or 80
         path = self.path[len("/cam") :]
+        self._clear_socket_timeout()
         try:
-            upstream = socket.create_connection((host, port), timeout=5)
+            upstream = socket.create_connection((host, port), timeout=LIVE_PROXY_CONNECT_TIMEOUT)
         except OSError:
             self._send(502, {"error": "The camera program is not running yet."})
             return

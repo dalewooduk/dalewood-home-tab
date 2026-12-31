@@ -211,6 +211,19 @@ func (m *Manager) Ensure(ctx context.Context, cam config.Camera, profile string)
 	return gotName, nil
 }
 
+func haveFFmpeg() bool {
+	_, err := exec.LookPath("ffmpeg")
+	return err == nil
+}
+
+// h264FallbackSrc is the go2rtc ffmpeg producer that turns a live stream into
+// H.264 when a browser cannot play the camera codec. Audio is left out: the
+// dashboard live view is muted, and Hikvision G.711 tracks break MP4 playback
+// on some Android browsers.
+func h264FallbackSrc(name string) string {
+	return "ffmpeg:" + name + "#video=h264"
+}
+
 func streamURL(cam config.Camera, profile string) string {
 	stream := 2
 	custom := cam.RTSPSubPath
@@ -266,7 +279,14 @@ func putStream(ctx context.Context, client *http.Client, base string, cam config
 	name := StreamName(cam.ID, profile)
 	q := url.Values{}
 	q.Set("name", name)
-	q.Set("src", raw)
+	q.Add("src", raw)
+	// Keep the camera RTSP as the first source so H.264 is copied as-is.
+	// When ffmpeg is installed, add an on-demand H.264 producer. go2rtc starts
+	// that converter only if a watcher cannot play the camera codec (often
+	// H.265 on the HD main stream). Idle streams do not run ffmpeg.
+	if haveFFmpeg() {
+		q.Add("src", h264FallbackSrc(name))
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimRight(base, "/")+"/api/streams?"+q.Encode(), nil)
 	if err != nil {
 		return "", raw, err

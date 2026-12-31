@@ -1,4 +1,4 @@
-"""v1.0.15 checks: landscape tablet scaling, live camera proxy, full-screen overlay."""
+"""v1.0.16 checks: landscape tablet scaling, live camera proxy, full-screen overlay."""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ class FakeCameraHandler(BaseHTTPRequestHandler):
 class SourceTests(unittest.TestCase):
     def test_version_proxy_and_tablet_scaling_source(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.15")
+        self.assertEqual(version, "1.0.16")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         server = (ROOT / "dashboard" / "server.py").read_text(encoding="utf-8")

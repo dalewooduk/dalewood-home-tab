@@ -61,7 +61,7 @@ ENV PYTHONUNBUFFERED=1 \
     DALEWOOD_CAMERAS=http://127.0.0.1:8787 \
     DALEWOOD_GO2RTC=http://127.0.0.1:1984
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir pillow \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
