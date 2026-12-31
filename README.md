@@ -47,7 +47,58 @@ This is written for Raspberry Pi OS Bookworm. A newer Raspberry Pi OS called Tri
 
 The same dashboard can run 24/7 on a home NAS, including a UGREEN NASync DH2300, next to Frigate. The Pi install above is unchanged.
 
-On the NAS, with Docker already installed:
+The hands-off setup pulls a ready-made image. After a pull request is merged into `main`, GitHub builds that image, and the NAS picks it up by itself. There is no zip download and no rebuild on the NAS.
+
+### Auto-updating UGREEN NAS setup
+
+1. On the NAS, create the settings folder. In **Files**, open `docker`, make a folder named `dalewood-home-tab`, and inside it make a folder named `config`. Or, over SSH:
+
+```bash
+mkdir -p /volume1/docker/dalewood-home-tab/config
+```
+
+2. Open **UGREEN Docker**, then **Project**, then **Create**. Name the project `dalewood-home-tab`. Paste this, which is the same as [`docker-compose.nas.yml`](docker-compose.nas.yml), and start the project:
+
+```yaml
+services:
+  dalewood:
+    image: ghcr.io/dalewooduk/dalewood-home-tab:latest
+    container_name: dalewood-home-tab
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      TZ: Europe/London
+      DALEWOOD_HOST: "0.0.0.0"
+      DALEWOOD_PORT: "8090"
+      DALEWOOD_CONFIG: /config/config.json
+      DALEWOOD_DOCKER: "1"
+    volumes:
+      - /volume1/docker/dalewood-home-tab/config:/config
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: dalewood-home-tab-watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --label-enable --cleanup --interval 900
+    environment:
+      TZ: Europe/London
+      DOCKER_API_VERSION: "1.44"
+```
+
+That file pulls `ghcr.io/dalewooduk/dalewood-home-tab:latest`. Camera passwords and weather keys stay in `/volume1/docker/dalewood-home-tab/config`, so an update never touches them. Only port **8090** is published. A small Watchtower helper checks for a new image every 15 minutes and updates only Dalewood Home Tab. Frigate and Tailscale on the same NAS are left alone.
+
+3. After the first GitHub Actions run, GitHub may create the container package as **Private**. Open the package on GitHub (`dalewood-home-tab` under Packages for `dalewooduk`), then **Package settings**, and change the visibility to **Public**. This is a one-time step so the NAS can pull the image with no login.
+
+Then open `http://<nas-ip>:8090` from a computer, tablet or phone on the home Wi-Fi. Type the camera passwords and weather keys in **Settings**.
+
+### Build it on the NAS instead
+
+If you would rather build on the NAS, with Docker already installed:
 
 ```bash
 mkdir -p /volume1/docker/dalewood-home-tab
@@ -58,11 +109,11 @@ docker compose up -d --build
 
 If the NAS has no Git, copy this project folder onto it and run `docker compose up -d --build` in that folder.
 
-Then open `http://<nas-ip>:8090` from a computer, tablet or phone on the home Wi-Fi. Type the camera passwords and weather keys in **Settings**. Those files stay in the `config` folder next to `docker-compose.yml`. Rebuilding the container does not wipe them.
+Those files stay in the `config` folder next to `docker-compose.yml`. Rebuilding the container does not wipe them.
 
 Only port **8090** is published. Camera pictures, live view and pan/tilt all go through that port, so Frigate can keep `8971` and `8554`.
 
-To update later:
+To update a local build later:
 
 ```bash
 cd /volume1/docker/dalewood-home-tab

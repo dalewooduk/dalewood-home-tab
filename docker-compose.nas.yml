@@ -1,0 +1,37 @@
+# Auto-updating Dalewood Home Tab on a UGREEN NAS.
+# Pulls the published image. Settings stay in the config folder on the NAS.
+# Watchtower only updates containers labelled for it, so Frigate and Tailscale
+# on the same NAS are left alone.
+#
+# nickfedor/watchtower negotiates the Docker API version, so Docker Engine 29+
+# (minimum API 1.44) accepts it. The archived containrrr/watchtower image still
+# defaults to API 1.25 and is rejected by those daemons.
+
+services:
+  dalewood:
+    image: ghcr.io/dalewooduk/dalewood-home-tab:latest
+    container_name: dalewood-home-tab
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      TZ: Europe/London
+      DALEWOOD_HOST: "0.0.0.0"
+      DALEWOOD_PORT: "8090"
+      DALEWOOD_CONFIG: /config/config.json
+      DALEWOOD_DOCKER: "1"
+    volumes:
+      - /volume1/docker/dalewood-home-tab/config:/config
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: dalewood-home-tab-watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --label-enable --cleanup --interval 900
+    environment:
+      TZ: Europe/London
+      DOCKER_API_VERSION: "1.44"
