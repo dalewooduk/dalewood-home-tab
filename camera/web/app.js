@@ -918,10 +918,13 @@ function playMSE(video, name, isStopped) {
             sb.addEventListener("updateend", () => {
               trim(sb, video);
               pump();
+              catchUp(video, sb);
+              if (video.paused && bufferedAhead(video, sb) >= 0.8) video.play().catch(() => {});
             });
             opened = true;
+            video.autoplay = false;
+            try { video.pause(); } catch { /* ignore */ }
             pump();
-            video.play().catch(() => {});
           } catch (e) { finish(e); }
         }, { once: true });
         return;
@@ -935,7 +938,7 @@ function playMSE(video, name, isStopped) {
       try { sb.appendBuffer(chunk); }
       catch (e) {
         if (String(e).includes("Quota") && sb.buffered.length) {
-          try { sb.remove(sb.buffered.start(0), sb.buffered.end(0) - 1); } catch { /* ignore */ }
+          try { sb.remove(0, Math.max(0, (Number(video.currentTime) || 0) - 8)); } catch { /* ignore */ }
           queue.unshift(chunk);
           return;
         }
@@ -946,12 +949,32 @@ function playMSE(video, name, isStopped) {
   });
 }
 
+function bufferedAhead(video, sb) {
+  if (!sb || !sb.buffered.length) return 0;
+  return sb.buffered.end(sb.buffered.length - 1) - (Number(video.currentTime) || 0);
+}
+
+function catchUp(video, sb) {
+  if (!video || !sb || !sb.buffered.length || video.seeking) return;
+  const start = sb.buffered.start(0);
+  const end = sb.buffered.end(sb.buffered.length - 1);
+  const gap = end - (Number(video.currentTime) || 0);
+  if (gap > 4.5) {
+    try { video.currentTime = Math.max(start, end - 1); } catch { /* ignore */ }
+    video.playbackRate = 1;
+    return;
+  }
+  video.playbackRate = gap > 1.6 ? 1.08 : 1;
+}
+
 function trim(sb, video) {
   if (!sb || sb.updating || !sb.buffered.length) return;
   const start = sb.buffered.start(0);
   const end = sb.buffered.end(sb.buffered.length - 1);
-  if (end - start > 30) {
-    try { sb.remove(start, end - 8); } catch { /* ignore */ }
+  const playhead = Math.min(end, Number(video && video.currentTime) || 0);
+  const cutoff = Math.max(0, playhead - 12);
+  if (cutoff > start + 4) {
+    try { sb.remove(0, cutoff); } catch { /* ignore */ }
   }
 }
 

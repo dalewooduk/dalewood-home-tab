@@ -2529,6 +2529,8 @@
       const src = video.srcObject;
       if (src && src.getTracks) src.getTracks().forEach((track) => { try { track.stop(); } catch (err) { /* ignore */ } });
       video.srcObject = null;
+      video.playbackRate = 1;
+      video.autoplay = true;
       if (video.dataset.blob) {
         URL.revokeObjectURL(video.dataset.blob);
         delete video.dataset.blob;
@@ -2838,6 +2840,68 @@
     return "/cam/rtc/api/stream.mp4?src=" + encodeURIComponent(name) + "&video=" + encodeURIComponent(video);
   }
 
+  const LIVE_BUFFER_MIN_S = 0.8;
+  const LIVE_BUFFER_TARGET_S = 1.0;
+  const LIVE_CATCHUP_S = 1.6;
+  const LIVE_SEEK_S = 4.5;
+  const LIVE_KEEP_BEHIND_S = 12;
+  const LIVE_CATCHUP_RATE = 1.08;
+
+  function mseBufferedEnd(sb) {
+    if (!sb || !sb.buffered || !sb.buffered.length) return 0;
+    return sb.buffered.end(sb.buffered.length - 1);
+  }
+
+  function mseLiveGap(video, sb) {
+    if (!video || !sb || !sb.buffered || !sb.buffered.length) return 0;
+    return mseBufferedEnd(sb) - (Number(video.currentTime) || 0);
+  }
+
+  function mseReadyToPlay(video, sb) {
+    return mseLiveGap(video, sb) >= LIVE_BUFFER_MIN_S;
+  }
+
+  function mseTrimLiveBuffer(sb, video) {
+    if (!sb || sb.updating || !sb.buffered || !sb.buffered.length) return false;
+    const start = sb.buffered.start(0);
+    const end = mseBufferedEnd(sb);
+    const playhead = Math.min(end, Number(video && video.currentTime) || 0);
+    // Keep about 12 seconds behind the playhead. Remove from 0 so a rounded
+    // start time cannot leave a one-frame range that blocks later appends.
+    const cutoff = Math.max(0, Math.min(end - 30, playhead - LIVE_KEEP_BEHIND_S));
+    if (cutoff > start + 4) {
+      try {
+        sb.remove(0, cutoff);
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  function mseCatchUpLive(video, sb) {
+    if (!video || !sb || !sb.buffered || !sb.buffered.length || video.seeking) return;
+    const start = sb.buffered.start(0);
+    const end = mseBufferedEnd(sb);
+    const current = Number(video.currentTime) || 0;
+    if (current < start) {
+      try { video.currentTime = start; } catch (err) { /* ignore */ }
+      video.playbackRate = 1;
+      return;
+    }
+    const gap = end - current;
+    // Stay about a second behind live. A hard seek is only for a large drift,
+    // and it still leaves a full second of picture in front of the playhead.
+    if (gap > LIVE_SEEK_S) {
+      try { video.currentTime = Math.max(start, end - LIVE_BUFFER_TARGET_S); } catch (err) { /* ignore */ }
+      video.playbackRate = 1;
+      return;
+    }
+    if (gap > LIVE_CATCHUP_S) video.playbackRate = LIVE_CATCHUP_RATE;
+    else video.playbackRate = 1;
+  }
+
   function playMSE(video, name, session, isStopped) {
     return new Promise((resolve, reject) => {
       if (typeof MediaSource === "undefined") {
@@ -2850,10 +2914,15 @@
       ws.binaryType = "arraybuffer";
       let sb = null;
       const queue = [];
+      let catchTimer = 0;
       const finish = (err) => {
         if (settled) return;
         settled = true;
         if (err) {
+          if (catchTimer) {
+            clearInterval(catchTimer);
+            catchTimer = 0;
+          }
           try { ws.close(); } catch (closeErr) { /* ignore */ }
           if (session.ws === ws) session.ws = null;
           reject(err);
@@ -2861,6 +2930,11 @@
           session.mse = true;
           resolve();
         }
+      };
+      const maybeStart = () => {
+        if (!video.paused) return;
+        if (!mseReadyToPlay(video, sb)) return;
+        video.play().catch(() => {});
       };
       ws.onopen = () => ws.send(JSON.stringify({ type: "mse", value: mseCodecs() }));
       ws.onerror = () => finish(new Error("mse"));
@@ -2878,6 +2952,8 @@
           const ms = new MediaSource();
           const url = URL.createObjectURL(ms);
           video.dataset.blob = url;
+          video.autoplay = false;
+          try { video.pause(); } catch (pauseErr) { /* ignore */ }
           video.src = url;
           ms.addEventListener("sourceopen", () => {
             try {
@@ -2886,8 +2962,13 @@
               sb.addEventListener("updateend", pump);
               video.style.display = "block";
               keepStillVisible(video);
-              video.play().catch(() => {});
               pump();
+              catchTimer = setInterval(() => {
+                if (isStopped()) return;
+                mseCatchUpLive(video, sb);
+                maybeStart();
+              }, 250);
+              session.timers.push(catchTimer);
               waitForVideoPicture(video, isStopped, playerStartMs(session.profile)).then(() => finish()).catch((err) => finish(err));
             } catch (err) { finish(err); }
           }, { once: true });
@@ -2897,12 +2978,18 @@
         pump();
       };
       function pump() {
-        if (!sb || sb.updating || !queue.length) return;
+        if (!sb || sb.updating) return;
+        if (mseTrimLiveBuffer(sb, video)) return;
+        if (!queue.length) {
+          mseCatchUpLive(video, sb);
+          maybeStart();
+          return;
+        }
         const chunk = queue.shift();
         try { sb.appendBuffer(chunk); }
         catch (err) {
           if (String(err).includes("Quota") && sb.buffered.length) {
-            try { sb.remove(sb.buffered.start(0), Math.max(0, sb.buffered.end(0) - 1)); } catch (trimErr) { /* ignore */ }
+            try { sb.remove(0, Math.max(0, (Number(video.currentTime) || 0) - 8)); } catch (trimErr) { /* ignore */ }
             queue.unshift(chunk);
           }
         }
@@ -3506,6 +3593,17 @@
     } else if (offAt > 0) {
       blankScreen();
     }
+    window.DalewoodLive = {
+      minBuffer: LIVE_BUFFER_MIN_S,
+      targetBuffer: LIVE_BUFFER_TARGET_S,
+      catchUpAfter: LIVE_CATCHUP_S,
+      seekAfter: LIVE_SEEK_S,
+      catchUpRate: LIVE_CATCHUP_RATE,
+      gap: mseLiveGap,
+      ready: mseReadyToPlay,
+      trim: mseTrimLiveBuffer,
+      catchUp: mseCatchUpLive,
+    };
     window.DalewoodScreen = {
       keeps: keepsScreenOn,
       arm() { armIdle(true); },

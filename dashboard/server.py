@@ -1037,7 +1037,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             while True:
-                chunk = res.read(65536)
+                chunk = res.read1(65536) if hasattr(res, "read1") else res.read(65536)
                 if not chunk:
                     break
                 self.wfile.write(chunk)
@@ -1087,20 +1087,44 @@ class Handler(BaseHTTPRequestHandler):
         client.setblocking(False)
         upstream.setblocking(False)
         sockets = [client, upstream]
+        pending = {client: bytearray(), upstream: bytearray()}
         try:
             while True:
-                readable, _, _ = select.select(sockets, [], [], 120)
-                if not readable:
+                waiting_write = [sock for sock in sockets if pending[sock]]
+                readable, writable, _ = select.select(sockets, waiting_write, [], 120)
+                if not readable and not writable:
                     break
+                for sock in writable:
+                    buf = pending[sock]
+                    if not buf:
+                        continue
+                    try:
+                        sent = sock.send(buf)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        return
+                    if sent:
+                        del buf[:sent]
                 for sock in readable:
                     other = upstream if sock is client else client
                     try:
                         data = sock.recv(65536)
+                    except BlockingIOError:
+                        continue
                     except OSError:
                         return
                     if not data:
                         return
-                    other.sendall(data)
+                    pending[other].extend(data)
+                    try:
+                        sent = other.send(pending[other])
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        return
+                    if sent:
+                        del pending[other][:sent]
         finally:
             upstream.close()
 

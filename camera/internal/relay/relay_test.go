@@ -195,8 +195,8 @@ func TestYamlPointsAtFFmpegWhenInstalled(t *testing.T) {
 	if !strings.Contains(raw, "preset:v ultrafast") || !strings.Contains(raw, "-bf 0") {
 		t.Fatalf("yaml missing ARM-friendly H.264 convert:\n%s", raw)
 	}
-	if !strings.Contains(raw, "scale=1280:-2") || !strings.Contains(raw, "  med:") || !strings.Contains(raw, "-r 15") {
-		t.Fatalf("yaml missing on-demand 720p Med convert:\n%s", raw)
+	if !strings.Contains(raw, "scale=960:-2") || !strings.Contains(raw, "  med:") || !strings.Contains(raw, "-r 12") || !strings.Contains(raw, "950k") {
+		t.Fatalf("yaml missing on-demand 960x540 Med convert:\n%s", raw)
 	}
 	if !strings.Contains(raw, "-an") {
 		t.Fatalf("Med convert should drop camera audio:\n%s", raw)

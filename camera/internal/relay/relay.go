@@ -107,7 +107,7 @@ func (m *Manager) WebRTCPort() int { return m.webrtcPort }
 
 // NormalizeProfile maps a requested picture size onto a go2rtc profile.
 // Light is the camera sub stream, HD is the main stream, and Med is an
-// on-demand 720p H.264 convert of that main stream.
+// on-demand 960×540 H.264 convert of that main stream.
 func NormalizeProfile(profile string) string {
 	switch profile {
 	case "main", "med":
@@ -184,7 +184,7 @@ func (m *Manager) Healthy() bool {
 
 // Ensure registers a camera stream. profile is "main", "med" or "sub".
 // Only the profile you ask for is pulled, so the grid can stay on the lighter sub stream.
-// Med registers the HD main stream too, then converts it to 720p H.264 only while
+// Med registers the HD main stream too, then converts it to 960×540 H.264 only while
 // someone is watching. If the address or password changed, the old stream is
 // removed first so go2rtc does not keep retrying the previous login.
 func (m *Manager) Ensure(ctx context.Context, cam config.Camera, profile string) (string, error) {
@@ -237,7 +237,7 @@ func h264FallbackSrc(name string) string {
 	return "ffmpeg:" + name + "#video=h264"
 }
 
-// medSrc is the on-demand 720p H.264 convert of a camera's HD main stream.
+// medSrc is the on-demand 960×540 H.264 convert of a camera's HD main stream.
 // go2rtc starts ffmpeg only while a viewer is watching the Med picture.
 func medSrc(mainName string) string {
 	return "ffmpeg:" + mainName + "#video=med"
@@ -492,9 +492,9 @@ func (m *Manager) yaml(sims []Sim) string {
 		fmt.Fprintf(&b, "ffmpeg:\n  bin: %s\n", strconv.Quote(ffmpegBin))
 		// ultrafast keeps a single HD convert cheap on ARM64 NAS CPUs. Idle
 		// streams still do not start ffmpeg. The Med template scales the HD
-		// main stream to 720p H.264 at about 15 fps with no audio.
+		// main stream to 960×540 H.264 at about 12 fps with no audio.
 		b.WriteString("  h264: \"-codec:v libx264 -g:v 30 -preset:v ultrafast -tune:v zerolatency -profile:v main -level:v 4.1 -pix_fmt:v yuv420p -bf 0\"\n")
-		b.WriteString("  med: \"-vf scale=1280:-2 -r 15 -codec:v libx264 -g:v 30 -preset:v ultrafast -tune:v zerolatency -profile:v baseline -pix_fmt:v yuv420p -b:v 1400k -maxrate:v 1500k -bufsize:v 1500k -bf 0 -an\"\n")
+		b.WriteString("  med: \"-vf scale=960:-2 -r 12 -codec:v libx264 -g:v 24 -preset:v ultrafast -tune:v zerolatency -profile:v baseline -pix_fmt:v yuv420p -b:v 950k -maxrate:v 1000k -bufsize:v 1000k -bf 0 -an\"\n")
 	}
 	if ffmpegErr == nil && len(sims) > 0 {
 		b.WriteString("streams:\n")

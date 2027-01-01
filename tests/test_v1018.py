@@ -1,4 +1,4 @@
-"""v1.0.18 checks: Med 720p live view, Light/Med/HD controls, HD MSE H.264 token."""
+"""v1.0.19 checks: Med 720p live view, Light/Med/HD controls, HD MSE H.264 token."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def _wait_health(port: int, proc: subprocess.Popen, timeout: float = 15) -> None
 class V1018SourceTests(unittest.TestCase):
     def test_version_med_quality_mse_and_go2rtc_source(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.18")
+        self.assertEqual(version, "1.0.19")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         relay = (ROOT / "camera" / "internal" / "relay" / "relay.go").read_text(encoding="utf-8")
@@ -54,7 +54,7 @@ class V1018SourceTests(unittest.TestCase):
         demo = (ROOT / "dashboard" / "demo.py").read_text(encoding="utf-8")
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-        self.assertIn('"version": "1.0.18"', demo)
+        self.assertIn('"version": "1.0.19"', demo)
         self.assertIn('data-quality="light"', js)
         self.assertIn('data-quality="med"', js)
         self.assertIn('data-quality="hd"', js)
@@ -75,13 +75,13 @@ class V1018SourceTests(unittest.TestCase):
 
         self.assertIn('case "main", "med":', relay)
         self.assertIn('return "ffmpeg:" + mainName + "#video=med"', relay)
-        self.assertIn("scale=1280:-2", relay)
-        self.assertIn("-r 15", relay)
+        self.assertIn("scale=960:-2", relay)
+        self.assertIn("-r 12", relay)
         self.assertIn("profile:v baseline", relay)
-        self.assertIn("1400k", relay)
+        self.assertIn("950k", relay)
         self.assertIn("NormalizeProfile", control)
         self.assertIn("ffmpeg", dockerfile)
-        self.assertIn("Med is a 720p H.264 picture", readme)
+        self.assertIn("Med is a 960×540 H.264 picture", readme)
         self.assertIn("The NAS starts on Med", readme)
         self.assertIn("Dalewood Home Tab", readme)
         self.assertNotIn("Dalewood".replace("w", "W"), readme)
@@ -175,7 +175,7 @@ class MedLiveProxyTests(unittest.TestCase):
 
 
 class Go2rtcMedConvertTests(unittest.TestCase):
-    """Prove go2rtc 1.10.0 builds Med on demand as 720p H.264 and keeps HD on H.264."""
+    """Prove go2rtc 1.10.0 builds Med on demand as 960×540 H.264 and keeps HD on H.264."""
 
     @classmethod
     def setUpClass(cls):
@@ -199,7 +199,7 @@ class Go2rtcMedConvertTests(unittest.TestCase):
                     "ffmpeg:",
                     "  bin: /usr/bin/ffmpeg",
                     '  h264: "-codec:v libx264 -g:v 30 -preset:v ultrafast -tune:v zerolatency -profile:v main -level:v 4.1 -pix_fmt:v yuv420p -bf 0"',
-                    '  med: "-vf scale=1280:-2 -r 15 -codec:v libx264 -g:v 30 -preset:v ultrafast -tune:v zerolatency -profile:v baseline -pix_fmt:v yuv420p -b:v 1400k -maxrate:v 1500k -bufsize:v 1500k -bf 0 -an"',
+                    '  med: "-vf scale=960:-2 -r 12 -codec:v libx264 -g:v 24 -preset:v ultrafast -tune:v zerolatency -profile:v baseline -pix_fmt:v yuv420p -b:v 950k -maxrate:v 1000k -bufsize:v 1000k -bf 0 -an"',
                     "streams:",
                     "  cam_src_h265: exec:ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc=size=1920x1080:rate=25 -c:v libx265 -preset ultrafast -x265-params keyint=25:bframes=0 -pix_fmt yuv420p -an -f mpegts -",
                     "  cam_yard_main:",
@@ -253,7 +253,7 @@ class Go2rtcMedConvertTests(unittest.TestCase):
         self.assertFalse(streams["cam_yard_med"].get("consumers"))
         self.assertFalse(streams["cam_yard_main"].get("consumers"))
 
-    def test_med_stream_is_720p_h264_near_15fps(self):
+    def test_med_stream_is_960x540_h264_near_12fps(self):
         out = Path(self.tmp.name) / "med.mp4"
         url = f"http://127.0.0.1:{self.api_port}/api/stream.mp4?src=cam_yard_med&video=h264"
         chunks = []
@@ -286,12 +286,12 @@ class Go2rtcMedConvertTests(unittest.TestCase):
         )
         info = json.loads(probe)["streams"][0]
         self.assertEqual(info["codec_name"], "h264")
-        self.assertEqual(int(info["width"]), 1280)
-        self.assertEqual(int(info["height"]), 720)
+        self.assertEqual(int(info["width"]), 960)
+        self.assertEqual(int(info["height"]), 540)
         num, den = info["avg_frame_rate"].split("/")
         fps = float(num) / float(den or 1)
-        self.assertGreaterEqual(fps, 10)
-        self.assertLessEqual(fps, 20)
+        self.assertGreaterEqual(fps, 8)
+        self.assertLessEqual(fps, 16)
 
     def test_hd_h264_mse_token_does_not_fall_back_to_hevc(self):
         mime = _mse_mime(self.api_port, "cam_yard_main", "avc1.640029")

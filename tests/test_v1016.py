@@ -1,4 +1,4 @@
-"""v1.0.18 checks: HD live view on tablets through the NAS Docker port."""
+"""v1.0.19 checks: HD live view on tablets through the NAS Docker port."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ class FakeHdCameraHandler(BaseHTTPRequestHandler):
 class HdLiveSourceTests(unittest.TestCase):
     def test_version_hd_player_ffmpeg_and_proxy_source(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.18")
+        self.assertEqual(version, "1.0.19")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         server = (ROOT / "dashboard" / "server.py").read_text(encoding="utf-8")
