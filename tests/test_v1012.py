@@ -1,4 +1,4 @@
-"""v1.0.16 checks: Weather page layout, plus 5 mi and 10 mi Flight Radar ranges."""
+"""v1.0.17 checks: Weather page layout, plus 5 mi and 10 mi Flight Radar ranges."""
 
 from __future__ import annotations
 
@@ -27,11 +27,11 @@ def _free_port() -> int:
 class WeatherLayoutSourceTests(unittest.TestCase):
     def test_version_and_weather_layout_markup(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.16")
+        self.assertEqual(version, "1.0.17")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         demo = (ROOT / "dashboard" / "demo.py").read_text(encoding="utf-8")
-        self.assertIn('"version": "1.0.16"', demo)
+        self.assertIn('"version": "1.0.17"', demo)
         self.assertIn('grid-template-areas:"outside mid five" "hours hours five"', css)
         self.assertIn('class="wxmid"', js)
         self.assertIn('class="daylist"', js)
@@ -218,6 +218,7 @@ class WeatherLayoutBrowserTests(unittest.TestCase):
                     "els => els.map(el => el.textContent.trim())"
                 )
                 self.assertEqual(labels, ["5 mi", "10 mi", "25 mi", "50 mi", "100 mi"])
+                self.assertTrue(page.locator('.radar-ranges [data-range="5"]').evaluate("el => el.classList.contains('on')"))
                 page.locator('.radar-ranges [data-range="5"]').click()
                 page.wait_for_function("() => document.querySelector('.radar-ranges [data-range=\"5\"]').classList.contains('on')")
                 self.assertTrue(page.locator('.radar-ranges [data-range="5"]').evaluate("el => el.classList.contains('on')"))
