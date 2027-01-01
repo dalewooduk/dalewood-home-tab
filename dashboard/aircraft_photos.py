@@ -19,7 +19,7 @@ import urllib.request
 
 from . import images
 
-USER_AGENT = "DalewoodHomeTab/1.0.18 (+https://github.com/dalewooduk/dalewood-home-tab)"
+USER_AGENT = "DalewoodHomeTab/1.0.19 (+https://github.com/dalewooduk/dalewood-home-tab)"
 PHOTO_TIMEOUT = 3.5
 META_TTL = 6 * 60 * 60
 MISS_TTL = 20 * 60

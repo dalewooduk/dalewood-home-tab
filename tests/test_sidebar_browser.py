@@ -308,7 +308,7 @@ class SidebarBrowserTests(unittest.TestCase):
                 self.assertEqual(page.locator("[name=screenOffDayMinutes]").input_value(), "30")
                 self.assertEqual(page.locator("[name=screenOffNightMinutes]").input_value(), "5")
                 self.assertEqual(page.locator("[name=slideSeconds]").input_value(), "180")
-                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.18')")
+                page.wait_for_function("() => (document.querySelector('#about-line') || {}).textContent.includes('1.0.19')")
                 self.assertTrue(page.locator("#update-now").is_visible())
                 self.assertTrue(page.evaluate("() => window.DalewoodScreen.keeps('cameras') && window.DalewoodScreen.keeps('eufy') && !window.DalewoodScreen.keeps('home')"))
             finally:

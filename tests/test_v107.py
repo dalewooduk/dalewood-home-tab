@@ -225,7 +225,7 @@ class ConfigAndInstallTests(unittest.TestCase):
         self.assertIn("object-fit:cover", css.replace(" ", ""))
         self.assertNotIn("Humidity", js[js.index("function renderHome"):js.index("function setText")])
         version = (root / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.18")
+        self.assertEqual(version, "1.0.19")
         self.assertEqual(demo.radar()["featured"]["military"], True)
         self.assertEqual(len(demo.weather()["daily"]), 5)
 
