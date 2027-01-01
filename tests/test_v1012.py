@@ -1,4 +1,4 @@
-"""v1.0.17 checks: Weather page layout, plus 5 mi and 10 mi Flight Radar ranges."""
+"""v1.0.18 checks: Weather page layout, plus 5 mi and 10 mi Flight Radar ranges."""
 
 from __future__ import annotations
 
@@ -27,11 +27,11 @@ def _free_port() -> int:
 class WeatherLayoutSourceTests(unittest.TestCase):
     def test_version_and_weather_layout_markup(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.17")
+        self.assertEqual(version, "1.0.18")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         demo = (ROOT / "dashboard" / "demo.py").read_text(encoding="utf-8")
-        self.assertIn('"version": "1.0.17"', demo)
+        self.assertIn('"version": "1.0.18"', demo)
         self.assertIn('grid-template-areas:"outside mid five" "hours hours five"', css)
         self.assertIn('class="wxmid"', js)
         self.assertIn('class="daylist"', js)

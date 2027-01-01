@@ -1,4 +1,4 @@
-"""v1.0.17 checks: unused Gate, Track, Pens and Lane camera buttons are gone."""
+"""v1.0.18 checks: unused Gate, Track, Pens and Lane camera buttons are gone."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def _free_port() -> int:
 class UnusedPresetSourceTests(unittest.TestCase):
     def test_version_and_camera_markup_drop_unused_presets(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.17")
+        self.assertEqual(version, "1.0.18")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         html = (ROOT / "dashboard" / "static" / "index.html").read_text(encoding="utf-8")
@@ -51,6 +51,7 @@ class UnusedPresetSourceTests(unittest.TestCase):
         self.assertIn("Zoom in", js)
         self.assertIn('data-act="daynight"', js)
         self.assertIn('data-quality="hd"', js)
+        self.assertIn('data-quality="med"', js)
         self.assertIn('data-quality="light"', js)
         self.assertIn('data-act="fullscreen"', js)
         self.assertIn("PTZ_HOLD_MS = 6000", js)
@@ -60,7 +61,7 @@ class UnusedPresetSourceTests(unittest.TestCase):
         self.assertIn("Dalewood", readme)
         self.assertNotIn("Dalewood".replace("w", "W"), readme)
         demo = (ROOT / "dashboard" / "demo.py").read_text(encoding="utf-8")
-        self.assertIn('"version": "1.0.17"', demo)
+        self.assertIn('"version": "1.0.18"', demo)
 
 
 class UnusedPresetBrowserTests(unittest.TestCase):
@@ -137,6 +138,7 @@ class UnusedPresetBrowserTests(unittest.TestCase):
                 self.assertTrue(page.locator(".daynight-float [data-mode=night]").is_visible())
                 self.assertTrue(page.locator(".daynight-float [data-mode=auto]").is_visible())
                 self.assertTrue(page.locator(".quality-float [data-quality=hd]").is_visible())
+                self.assertTrue(page.locator(".quality-float [data-quality=med]").is_visible())
                 self.assertTrue(page.locator(".quality-float [data-quality=light]").is_visible())
                 self.assertTrue(page.locator("#fs-exit").is_visible())
             finally:
@@ -161,6 +163,7 @@ class UnusedPresetBrowserTests(unittest.TestCase):
         self.assertTrue(card.locator(".zbtn", has_text="Zoom out").is_visible())
         self.assertTrue(card.locator(".zbtn", has_text="Zoom in").is_visible())
         self.assertTrue(card.locator("[data-quality=hd]").is_visible())
+        self.assertTrue(card.locator("[data-quality=med]").is_visible())
         self.assertTrue(card.locator("[data-quality=light]").is_visible())
         self.assertTrue(card.locator("[data-mode=day]").is_visible())
         self.assertTrue(card.locator("[data-mode=night]").is_visible())

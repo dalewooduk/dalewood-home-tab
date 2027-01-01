@@ -254,7 +254,7 @@ body.cam-expanded .daynight-float button{flex:0 0 auto;min-width:92px;min-height
 .quality button{flex:1;min-height:64px;border-radius:20px;background:rgba(255,255,255,.08);font-size:22px;font-weight:750}
 .quality button.on{background:#3b6cff}
 .quality-float{display:none}
-body.cam-expanded .quality-float{display:flex;position:absolute;left:20px;top:22px;width:280px;z-index:6}
+body.cam-expanded .quality-float{display:flex;position:absolute;left:20px;top:22px;width:420px;z-index:6}
 body.cam-expanded .quality-float button{min-height:72px;background:rgba(0,0,0,.45);color:#fff}
 .fs-controls,.fs-pad,.fs-zoom{display:none}
 body.cam-expanded .fs-controls{display:flex;position:absolute;right:28px;bottom:84px;z-index:8;align-items:flex-end;gap:12px}
@@ -567,8 +567,10 @@ html.compact body.cam-expanded .stagecam,
 html.compact body.cam-expanded .cam-picture{
   position:absolute;inset:0;width:100%;height:100%;min-height:0;border-radius:0}
 html.compact body.cam-expanded .stagecam .cap{left:12px;bottom:12px;font-size:18px;max-width:58%}
-html.compact body.cam-expanded .quality-float{left:12px;top:10px;width:200px}
+html.compact body.cam-expanded .quality-float{left:12px;top:10px;width:min(280px,calc(100% - 118px))}
 html.compact body.cam-expanded .quality-float button{min-height:44px}
+html.compact.phone body.cam-expanded .quality-float{width:min(214px,calc(100% - 128px))}
+html.compact.phone body.cam-expanded .quality-float button{min-height:40px;font-size:14px;padding:0 6px}
 html.compact body.cam-expanded .daynight-float{left:12px;right:auto;top:62px;bottom:auto;transform:none}
 html.compact body.cam-expanded .daynight-float button{min-width:72px;min-height:44px;font-size:16px}
 html.compact body.cam-expanded .fs-controls{right:12px;bottom:12px;top:auto;gap:8px}

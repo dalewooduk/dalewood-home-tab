@@ -205,9 +205,7 @@ func (s *Server) openStream(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &body); err != nil {
 		body.Profile = "sub"
 	}
-	if body.Profile != "main" {
-		body.Profile = "sub"
-	}
+	body.Profile = relay.NormalizeProfile(body.Profile)
 	if s.rejectIfBlocked(w, cam.Host) {
 		return
 	}
@@ -237,8 +235,8 @@ func (s *Server) closeStream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
-	profile := r.URL.Query().Get("profile")
-	if profile != "sub" {
+	profile := relay.NormalizeProfile(r.URL.Query().Get("profile"))
+	if r.URL.Query().Get("profile") == "" {
 		profile = "main"
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
@@ -300,8 +298,11 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	profile := r.URL.Query().Get("profile")
 	stream := 2
-	if profile == "main" {
+	if profile == "main" || profile == "med" {
 		stream = 1
+		if profile != "main" {
+			profile = "med"
+		}
 	} else {
 		profile = "sub"
 	}

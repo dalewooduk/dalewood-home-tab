@@ -1,4 +1,4 @@
-"""v1.0.17 checks: HD live view on tablets through the NAS Docker port."""
+"""v1.0.18 checks: HD live view on tablets through the NAS Docker port."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ class FakeHdCameraHandler(BaseHTTPRequestHandler):
 class HdLiveSourceTests(unittest.TestCase):
     def test_version_hd_player_ffmpeg_and_proxy_source(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.17")
+        self.assertEqual(version, "1.0.18")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         server = (ROOT / "dashboard" / "server.py").read_text(encoding="utf-8")
@@ -99,8 +99,8 @@ class HdLiveSourceTests(unittest.TestCase):
         self.assertIn("browserSupportsHevc()", js)
         self.assertIn('(!remoteLiveView() && browserSupportsHevc()) ? "h264,h265" : "h264"', js)
         self.assertIn("hvc1.1.6.L153.B0", js)
-        self.assertIn("avc1.640032", js)
-        self.assertIn('return state.camQuality === "hd" ? "main" : "sub"', js)
+        self.assertIn("avc1.640029", js)
+        self.assertIn('if (state.camQuality === "hd") return "main";', js)
         self.assertIn("LIVE_PROXY_START_TIMEOUT = 45", server)
         self.assertIn("self._clear_socket_timeout()", server)
         self.assertIn("timeout=LIVE_PROXY_START_TIMEOUT", server)
