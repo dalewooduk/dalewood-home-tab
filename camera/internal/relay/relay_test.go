@@ -85,6 +85,21 @@ func TestEnsureUsesSubStreamAndNotTheSDKPort(t *testing.T) {
 	if haveFFmpeg() && !strings.Contains(got[len(got)-1], "ffmpeg:cam_abc_main") {
 		t.Fatalf("expected on-demand H.264 fallback for HD in %v", got)
 	}
+	if haveFFmpeg() {
+		name, raw, err = putStream(context.Background(), ts.Client(), ts.URL, cam, "med")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != "cam_abc_med" {
+			t.Fatal(name)
+		}
+		if !strings.Contains(raw, "/Streaming/Channels/101") {
+			t.Fatalf("med should come from the HD main stream, got %s", raw)
+		}
+		if !strings.Contains(got[len(got)-1], "ffmpeg:cam_abc_main#video=med") || !strings.Contains(got[len(got)-1], "name=cam_abc_med") {
+			t.Fatalf("expected on-demand Med convert in %v", got)
+		}
+	}
 	if err := deleteStream(context.Background(), ts.Client(), ts.URL, "abc", "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +170,19 @@ func TestH264FallbackSrcIsOnDemandAndDropsAudio(t *testing.T) {
 	}
 }
 
+func TestMedSrcIsOnDemand720pConvert(t *testing.T) {
+	got := medSrc("cam_yard_main")
+	if got != "ffmpeg:cam_yard_main#video=med" {
+		t.Fatal(got)
+	}
+	if StreamName("yard", "med") != "cam_yard_med" {
+		t.Fatal(StreamName("yard", "med"))
+	}
+	if NormalizeProfile("med") != "med" || NormalizeProfile("main") != "main" || NormalizeProfile("light") != "sub" {
+		t.Fatal("profile names")
+	}
+}
+
 func TestYamlPointsAtFFmpegWhenInstalled(t *testing.T) {
 	if !haveFFmpeg() {
 		t.Skip("ffmpeg is not installed")
@@ -166,6 +194,12 @@ func TestYamlPointsAtFFmpegWhenInstalled(t *testing.T) {
 	}
 	if !strings.Contains(raw, "preset:v ultrafast") || !strings.Contains(raw, "-bf 0") {
 		t.Fatalf("yaml missing ARM-friendly H.264 convert:\n%s", raw)
+	}
+	if !strings.Contains(raw, "scale=1280:-2") || !strings.Contains(raw, "  med:") || !strings.Contains(raw, "-r 15") {
+		t.Fatalf("yaml missing on-demand 720p Med convert:\n%s", raw)
+	}
+	if !strings.Contains(raw, "-an") {
+		t.Fatalf("Med convert should drop camera audio:\n%s", raw)
 	}
 }
 

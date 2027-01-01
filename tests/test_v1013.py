@@ -45,7 +45,7 @@ def _wait_health(port: int, proc: subprocess.Popen, timeout: float = 15) -> None
 class DockerSourceTests(unittest.TestCase):
     def test_version_docker_files_and_pwa_markup(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.17")
+        self.assertEqual(version, "1.0.18")
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         entry = (ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")

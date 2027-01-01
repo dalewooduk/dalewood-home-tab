@@ -246,6 +246,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("watchingLive", js)
         self.assertIn('camQuality: "hd"', js)
         self.assertIn('data-quality="light"', js)
+        self.assertIn('data-quality="med"', js)
         self.assertIn('data-quality="hd"', js)
         self.assertIn("/stream?profile=", js)
         self.assertIn("releaseStream", js)
@@ -367,14 +368,14 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(server_mod._screen["idle_off"])
 
     def test_version_endpoint_and_detached_update(self):
-        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.18"
+        os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.19"
         try:
             status, body = self.get("/api/system/version")
             self.assertEqual(status, 200)
             data = json.loads(body)
-            self.assertEqual(data["current"], "1.0.17")
+            self.assertEqual(data["current"], "1.0.18")
             self.assertEqual(data["state"], "update-available")
-            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.17"
+            os.environ["DALEWOOD_VERSION_FIXTURE"] = "1.0.18"
             data = json.loads(self.get("/api/system/version")[1])
             self.assertEqual(data["state"], "up-to-date")
             os.environ["DALEWOOD_VERSION_FIXTURE"] = "nope"
@@ -580,7 +581,7 @@ class BirdyAndGatewayTests(unittest.TestCase):
         self.assertEqual(versioncheck.version_state("1.2", "1.2.0"), "up-to-date")
         self.assertEqual(versioncheck.version_state("1.0.0", ""), "unknown")
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(versioncheck.read_local_version(root), "1.0.17")
+        self.assertEqual(versioncheck.read_local_version(root), "1.0.18")
 
     def test_screen_timeout_defaults(self):
         display = default_config()["display"]
@@ -876,7 +877,8 @@ class PreviewTests(unittest.TestCase):
         js = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         self.assertIn('camQuality: "hd"', js)
-        self.assertIn('return state.camQuality === "hd" ? "main" : "sub"', js)
+        self.assertIn('if (state.camQuality === "hd") return "main";', js)
+        self.assertIn('if (state.camQuality === "med") return "med";', js)
         self.assertIn("startPlayer(cam, liveProfile())", js)
         self.assertNotIn('startPlayer(cam, "main")', js)
         self.assertIn("watchingLive()", js)

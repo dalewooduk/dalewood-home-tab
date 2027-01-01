@@ -1,4 +1,4 @@
-"""v1.0.17 checks: HD live view without a black loop, 5 mi radar, native tablet keyboard."""
+"""v1.0.18 checks: HD live view without a black loop, 5 mi radar, native tablet keyboard."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _wait_health(port: int, proc: subprocess.Popen, timeout: float = 15) -> None
 class V1017SourceTests(unittest.TestCase):
     def test_version_hd_player_radar_and_keyboard_source(self):
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.17")
+        self.assertEqual(version, "1.0.18")
         js = (ROOT / "dashboard" / "static" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "dashboard" / "static" / "app.css").read_text(encoding="utf-8")
         keyboard = (ROOT / "extension" / "keyboard.js").read_text(encoding="utf-8")
@@ -51,7 +51,7 @@ class V1017SourceTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         demo = (ROOT / "dashboard" / "demo.py").read_text(encoding="utf-8")
 
-        self.assertIn('"version": "1.0.17"', demo)
+        self.assertIn('"version": "1.0.18"', demo)
         self.assertIn("radarRange: 5", js)
         self.assertIn("The map opens at 5 miles", readme)
         self.assertIn("[5, 10, 25, 50, 100]", js)

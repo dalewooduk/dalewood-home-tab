@@ -68,6 +68,7 @@
     camIndex: 0,
     grid: false,
     camQuality: "hd",
+    camQualityReady: false,
     health: null,
     system: null,
     frame: null,
@@ -752,8 +753,39 @@
     return previewUrl(cam.id, !!state.previewFresh);
   }
 
+  const CAM_QUALITY_KEY = "dalewood.camQuality";
+
+  function knownCamQuality(value) {
+    return value === "light" || value === "med" || value === "hd" ? value : "";
+  }
+
+  function defaultCamQuality() {
+    if (state.system && state.system.docker) return "med";
+    return "hd";
+  }
+
+  function loadCamQuality() {
+    try {
+      const saved = knownCamQuality(localStorage.getItem(CAM_QUALITY_KEY) || "");
+      if (saved) return saved;
+    } catch (err) { /* private mode still gets the default */ }
+    return defaultCamQuality();
+  }
+
+  function saveCamQuality(value) {
+    try { localStorage.setItem(CAM_QUALITY_KEY, value); } catch (err) { /* ignore */ }
+  }
+
+  function applyCamQualityPreference() {
+    if (state.camQualityReady) return;
+    state.camQuality = loadCamQuality();
+    state.camQualityReady = true;
+  }
+
   function liveProfile() {
-    return state.camQuality === "hd" ? "main" : "sub";
+    if (state.camQuality === "hd") return "main";
+    if (state.camQuality === "med") return "med";
+    return "sub";
   }
 
   function watchingLive() {
@@ -1677,14 +1709,15 @@
   }
 
   function qualityBar(where) {
-    const lightOn = state.camQuality !== "hd" ? " on" : "";
+    const lightOn = state.camQuality === "light" ? " on" : "";
+    const medOn = state.camQuality === "med" ? " on" : "";
     const hdOn = state.camQuality === "hd" ? " on" : "";
-    return `<div class="quality ${where === "float" ? "quality-float" : ""}"><button type="button" data-act="quality" data-quality="light" class="${lightOn.trim()}">Light</button><button type="button" data-act="quality" data-quality="hd" class="${hdOn.trim()}">HD</button></div>`;
+    return `<div class="quality ${where === "float" ? "quality-float" : ""}"><button type="button" data-act="quality" data-quality="light" class="${lightOn.trim()}">Light</button><button type="button" data-act="quality" data-quality="med" class="${medOn.trim()}">Med</button><button type="button" data-act="quality" data-quality="hd" class="${hdOn.trim()}">HD</button></div>`;
   }
 
   function paintQuality() {
     document.querySelectorAll("[data-act=quality]").forEach((btn) => {
-      btn.classList.toggle("on", (btn.dataset.quality === "hd") === (state.camQuality === "hd"));
+      btn.classList.toggle("on", btn.dataset.quality === state.camQuality);
     });
   }
 
@@ -2684,7 +2717,7 @@
   }
 
   function playerStartMs(profile) {
-    return profile === "main" ? PLAYER_START_HD_MS : PLAYER_START_MS;
+    return profile === "main" || profile === "med" ? PLAYER_START_HD_MS : PLAYER_START_MS;
   }
 
   function remoteLiveView() {
@@ -2774,15 +2807,30 @@
   }
 
   function mseCodecs() {
-    const h264 = ["avc1.640029", "avc1.64002A", "avc1.640032", "avc1.64001F", "avc1.4D401F", "avc1.4D4029", "avc1.4D0029", "avc1.42E01E"];
-    const hevc = ["hvc1.1.6.L153.B0", "hev1.1.6.L153.B0", "hvc1.1.6.L123.B0", "hev1.1.6.L123.B0", "hvc1.1.6.L93.B0", "hev1.1.6.L93.B0"];
-    // Tablets and phones reach the cameras through the NAS. Android Chrome can
-    // claim HEVC, then paint a black frame. Ask those browsers for H.264 only
-    // so go2rtc copies H.264 or converts H.265 while someone is watching.
-    // The Pi touch screen stays on localhost and may still use HEVC.
-    const all = (!remoteLiveView() && browserSupportsHevc()) ? hevc.concat(h264) : h264;
-    if (typeof MediaSource === "undefined") return h264.join(",");
-    return all.filter((codec) => MediaSource.isTypeSupported('video/mp4; codecs="' + codec + '"')).join(",") || h264.join(",");
+    // go2rtc 1.10.0 only treats the exact token avc1.640029 as H.264. Other
+    // avc1 strings are ignored, and the helper then falls back to HEVC. Android
+    // Chrome can hide avc1.640029 from isTypeSupported, which left HD as a
+    // slow still. Always ask for that H.264 token on tablets and phones.
+    const h264 = "avc1.640029";
+    if (!remoteLiveView() && browserSupportsHevc()) {
+      return "hvc1.1.6.L153.B0,hev1.1.6.L153.B0," + h264;
+    }
+    return h264;
+  }
+
+  function mseSourceBufferType(reported) {
+    if (typeof MediaSource === "undefined") return reported;
+    if (reported && MediaSource.isTypeSupported(reported)) return reported;
+    const fallbacks = [
+      'video/mp4; codecs="avc1.420029"',
+      'video/mp4; codecs="avc1.42001F"',
+      'video/mp4; codecs="avc1.42E01E"',
+      'video/mp4; codecs="avc1.640029"',
+    ];
+    for (const item of fallbacks) {
+      if (MediaSource.isTypeSupported(item)) return item;
+    }
+    return reported;
   }
 
   function liveMp4Url(name) {
@@ -2833,7 +2881,7 @@
           video.src = url;
           ms.addEventListener("sourceopen", () => {
             try {
-              sb = ms.addSourceBuffer(msg.value);
+              sb = ms.addSourceBuffer(mseSourceBufferType(msg.value));
               sb.mode = "segments";
               sb.addEventListener("updateend", pump);
               video.style.display = "block";
@@ -3133,9 +3181,10 @@
     }
     if (name === "fullscreen") toggleCamExpand();
     if (name === "quality") {
-      const next = act.dataset.quality === "hd" ? "hd" : "light";
+      const next = knownCamQuality(act.dataset.quality) || "light";
       if (state.camQuality !== next) {
         state.camQuality = next;
+        saveCamQuality(next);
         state.force = true;
         applyRoute();
       } else {
@@ -3440,6 +3489,7 @@
     fit();
     if (window.DalewoodKeyboard) window.DalewoodKeyboard.attach(stage);
     try { await refresh(); } catch (err) { toast("The dashboard is still starting."); }
+    applyCamQualityPreference();
     if (!state.demo && state.config && !state.config.setupComplete && !location.hash) location.hash = "setup";
     state.route = currentRoute();
     state.force = true;

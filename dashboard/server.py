@@ -589,7 +589,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "That camera is not in the list."})
             return
         force = (query.get("fresh") or ["0"])[0] == "1"
-        profile = "main" if (query.get("profile") or ["sub"])[0] == "main" else "sub"
+        asked = (query.get("profile") or ["sub"])[0]
+        profile = "main" if asked in {"main", "med"} else "sub"
         shot = _preview_still(cam_id, force=force, profile=profile)
         if not shot.get("ok") or not shot.get("bytes"):
             self._send(502, {"error": "Camera offline", "offline": True})
@@ -1190,7 +1191,9 @@ def _fetch_still(cam_id: str, profile: str = "sub") -> bytes:
     The camera's own JPEG comes first. A go2rtc frame is only used when that
     snapshot does not come back. Callers shrink and cache it.
     """
-    if profile != "main":
+    if profile == "med":
+        profile = "main"
+    elif profile != "main":
         profile = "sub"
     snap = (
         CAMERA_ORIGIN.rstrip("/")
@@ -1214,7 +1217,9 @@ def _fetch_still(cam_id: str, profile: str = "sub") -> bytes:
 
 
 def _preview_still(cam_id: str, force: bool = False, profile: str = "sub") -> dict:
-    if profile != "main":
+    if profile == "med":
+        profile = "main"
+    elif profile != "main":
         profile = "sub"
     key = _preview_key(cam_id, profile)
     now = time.time()

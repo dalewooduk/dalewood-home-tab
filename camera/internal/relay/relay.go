@@ -105,12 +105,21 @@ func (m *Manager) RTSPPort() int { return m.rtspPort }
 // WebRTCPort is the UDP/TCP port a phone uses for the low-latency picture.
 func (m *Manager) WebRTCPort() int { return m.webrtcPort }
 
+// NormalizeProfile maps a requested picture size onto a go2rtc profile.
+// Light is the camera sub stream, HD is the main stream, and Med is an
+// on-demand 720p H.264 convert of that main stream.
+func NormalizeProfile(profile string) string {
+	switch profile {
+	case "main", "med":
+		return profile
+	default:
+		return "sub"
+	}
+}
+
 // StreamName is the go2rtc name for one camera profile.
 func StreamName(id, profile string) string {
-	if profile != "main" {
-		profile = "sub"
-	}
-	return "cam_" + id + "_" + profile
+	return "cam_" + id + "_" + NormalizeProfile(profile)
 }
 
 // Start downloads go2rtc if needed, writes its config, and launches it.
@@ -173,16 +182,20 @@ func (m *Manager) Healthy() bool {
 	return res.StatusCode < 500
 }
 
-// Ensure registers a camera stream. profile is "main" or "sub".
+// Ensure registers a camera stream. profile is "main", "med" or "sub".
 // Only the profile you ask for is pulled, so the grid can stay on the lighter sub stream.
-// If the address or password changed, the old stream is removed first so go2rtc
-// does not keep retrying the previous login.
+// Med registers the HD main stream too, then converts it to 720p H.264 only while
+// someone is watching. If the address or password changed, the old stream is
+// removed first so go2rtc does not keep retrying the previous login.
 func (m *Manager) Ensure(ctx context.Context, cam config.Camera, profile string) (string, error) {
 	if m == nil || m.apiPort == 0 {
 		return "", errors.New("video helper is not running")
 	}
-	if profile != "main" {
-		profile = "sub"
+	profile = NormalizeProfile(profile)
+	if profile == "med" {
+		if _, err := m.Ensure(ctx, cam, "main"); err != nil {
+			return "", err
+		}
 	}
 	raw := streamURL(cam, profile)
 	name := StreamName(cam.ID, profile)
@@ -224,10 +237,16 @@ func h264FallbackSrc(name string) string {
 	return "ffmpeg:" + name + "#video=h264"
 }
 
+// medSrc is the on-demand 720p H.264 convert of a camera's HD main stream.
+// go2rtc starts ffmpeg only while a viewer is watching the Med picture.
+func medSrc(mainName string) string {
+	return "ffmpeg:" + mainName + "#video=med"
+}
+
 func streamURL(cam config.Camera, profile string) string {
 	stream := 2
 	custom := cam.RTSPSubPath
-	if profile == "main" {
+	if profile == "main" || profile == "med" {
 		stream = 1
 		custom = cam.RTSPMainPath
 	}
@@ -252,6 +271,7 @@ func (m *Manager) Forget(id string) {
 	m.srcMu.Lock()
 	defer m.srcMu.Unlock()
 	delete(m.srcs, StreamName(id, "sub"))
+	delete(m.srcs, StreamName(id, "med"))
 	delete(m.srcs, StreamName(id, "main"))
 }
 
@@ -276,14 +296,39 @@ func AuthFailureHost(line string) (string, bool) {
 }
 
 func putStream(ctx context.Context, client *http.Client, base string, cam config.Camera, profile string) (string, string, error) {
+	profile = NormalizeProfile(profile)
+	if profile == "med" {
+		if !haveFFmpeg() {
+			return "", "", fmt.Errorf("Med needs the video converter, and it is not installed")
+		}
+		if _, _, err := putStream(ctx, client, base, cam, "main"); err != nil {
+			return "", "", err
+		}
+		raw := streamURL(cam, "main")
+		name := StreamName(cam.ID, "med")
+		q := url.Values{}
+		q.Set("name", name)
+		q.Add("src", medSrc(StreamName(cam.ID, "main")))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimRight(base, "/")+"/api/streams?"+q.Encode(), nil)
+		if err != nil {
+			return "", raw, err
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return "", raw, fmt.Errorf("video helper: %w", err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 4000))
+		if res.StatusCode >= 300 {
+			return "", raw, fmt.Errorf("could not open the med stream (%s)", redact(string(b)))
+		}
+		return name, raw, nil
+	}
 	stream := 2
 	custom := cam.RTSPSubPath
 	if profile == "main" {
 		stream = 1
 		custom = cam.RTSPMainPath
-		profile = "main"
-	} else {
-		profile = "sub"
 	}
 	raw := rtspLiveSrc(isapi.RTSPURL(cam.Host, cam.Username, cam.Password, cam.RTSPPort, cam.Channel, stream, custom))
 	name := StreamName(cam.ID, profile)
@@ -342,9 +387,7 @@ func (m *Manager) Release(ctx context.Context, id, profile string) error {
 	if m == nil || m.apiPort == 0 {
 		return nil
 	}
-	if profile != "main" {
-		profile = "sub"
-	}
+	profile = NormalizeProfile(profile)
 	m.srcMu.Lock()
 	delete(m.srcs, StreamName(id, profile))
 	m.srcMu.Unlock()
@@ -448,8 +491,10 @@ func (m *Manager) yaml(sims []Sim) string {
 		}
 		fmt.Fprintf(&b, "ffmpeg:\n  bin: %s\n", strconv.Quote(ffmpegBin))
 		// ultrafast keeps a single HD convert cheap on ARM64 NAS CPUs. Idle
-		// streams still do not start ffmpeg.
+		// streams still do not start ffmpeg. The Med template scales the HD
+		// main stream to 720p H.264 at about 15 fps with no audio.
 		b.WriteString("  h264: \"-codec:v libx264 -g:v 30 -preset:v ultrafast -tune:v zerolatency -profile:v main -level:v 4.1 -pix_fmt:v yuv420p -bf 0\"\n")
+		b.WriteString("  med: \"-vf scale=1280:-2 -r 15 -codec:v libx264 -g:v 30 -preset:v ultrafast -tune:v zerolatency -profile:v baseline -pix_fmt:v yuv420p -b:v 1400k -maxrate:v 1500k -bufsize:v 1500k -bf 0 -an\"\n")
 	}
 	if ffmpegErr == nil && len(sims) > 0 {
 		b.WriteString("streams:\n")
